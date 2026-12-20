@@ -31,6 +31,17 @@ pub struct Controller {
     pub contested: bool,
 }
 
+/// A passkey of a browser, with the rights of a controller.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Passkey {
+    pub name: String,
+    pub public: Vec<u8>,
+    pub rp: String,
+    pub origins: Vec<String>,
+    pub caps: Caps,
+    pub removed: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Invite {
     pub by: Key,
@@ -65,6 +76,8 @@ pub struct Roster {
     pub name: String,
     pub root: Key,
     pub controllers: BTreeMap<Key, Controller>,
+    /// By the credential ID of the passkey.
+    pub passkeys: BTreeMap<Vec<u8>, Passkey>,
     pub invites: BTreeMap<Key, Invite>,
     pub machines: BTreeMap<Key, Machine>,
     pub settings: BTreeMap<String, String>,
@@ -79,6 +92,50 @@ pub struct Roster {
 }
 
 impl Roster {
+    /// The signer of a `PasskeyAdd` must have `manage` and the rights that it gives, now.
+    fn add_passkeys(&mut self, adds: &[&Statement], root: Key, removed: &HashSet<Vec<u8>>) {
+        for s in adds {
+            let Kind::PasskeyAdd {
+                id,
+                public,
+                rp,
+                origins,
+                name,
+                caps,
+            } = &s.kind
+            else {
+                continue;
+            };
+            if s.signer != root && !self.caps(&s.signer).has(Caps::MANAGE.with(*caps)) {
+                continue;
+            }
+            // The first statement about a credential decides its key and domain.
+            let p = self.passkeys.entry(id.clone()).or_insert_with(|| Passkey {
+                name: name.clone(),
+                public: public.clone(),
+                rp: rp.clone(),
+                origins: origins.clone(),
+                caps: Caps::NONE,
+                removed: false,
+            });
+            if p.public == *public && p.rp == *rp {
+                p.name.clone_from(name);
+                p.caps = p.caps.with(*caps);
+            }
+        }
+        for (id, p) in &mut self.passkeys {
+            p.removed = removed.contains(id);
+        }
+    }
+
+    /// The rights of a passkey now.
+    pub fn passkey_caps(&self, id: &[u8]) -> Caps {
+        match self.passkeys.get(id) {
+            Some(p) if !p.removed => p.caps,
+            _ => Caps::NONE,
+        }
+    }
+
     /// The rights that a control device has now. Root has all rights, but it is not in this list.
     pub fn caps(&self, key: &Key) -> Caps {
         match self.controllers.get(key) {
@@ -258,6 +315,7 @@ impl<'a> Set<'a> {
             name,
             root: self.root,
             controllers: BTreeMap::new(),
+            passkeys: BTreeMap::new(),
             invites: BTreeMap::new(),
             machines: BTreeMap::new(),
             settings: BTreeMap::new(),
@@ -278,6 +336,8 @@ impl<'a> Set<'a> {
         let mut removed = HashSet::new();
         let mut closed: HashMap<Key, BTreeSet<Key>> = HashMap::new();
         let mut meeting = Vec::new();
+        let mut passkeys_removed = HashSet::new();
+        let mut passkey_adds = Vec::new();
         // Only root can start a new block of meeting keys.
         let mut block = 0;
         for s in &order {
@@ -337,10 +397,17 @@ impl<'a> Set<'a> {
                     }
                     meeting.push((*number, *check));
                 }
+                // The signer must have `manage` and the rights that it gives, as for a controller.
+                Kind::PasskeyAdd { .. } if sure => passkey_adds.push(**s),
+                // A removal needs only a possible statement, as for a controller.
+                Kind::PasskeyRemove { id } => {
+                    passkeys_removed.insert(id.clone());
+                }
                 Kind::Unknown { .. } if sure && s.critical => r.needs_update = true,
                 _ => {}
             }
         }
+        r.add_passkeys(&passkey_adds, self.root, &passkeys_removed);
         // For equal numbers, `max_by_key` selects the last one: the same order as for other values.
         r.meeting = meeting
             .into_iter()

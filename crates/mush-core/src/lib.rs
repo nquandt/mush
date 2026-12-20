@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 
 pub mod keys;
+pub mod passkey;
 pub mod policy;
 pub mod release;
 pub mod roster;
@@ -13,6 +14,6 @@ pub mod store;
 pub mod sync;
 
 pub use keys::{Key, MeetingKey, Root, Secret};
-pub use roster::{Controller, Invite, Machine, MachineState, Roster};
+pub use roster::{Controller, Invite, Machine, MachineState, Passkey, Roster};
 pub use statement::{Caps, Id, Kind, Statement};
 pub use store::{Refused, Store};

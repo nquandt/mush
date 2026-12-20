@@ -531,6 +531,10 @@ fn describe(k: &Kind, r: &Roster) -> String {
         Kind::Setting { name, value } => format!("set {name} to {value}"),
         Kind::ReleaseApprove { version, .. } => format!("approved mush {version}"),
         Kind::MeetingNext { number, .. } => format!("changed to meeting key {number}"),
+        Kind::PasskeyAdd { name, caps, rp, .. } => {
+            format!("added the passkey \"{name}\" for {rp} with {caps}")
+        }
+        Kind::PasskeyRemove { id } => format!("removed a passkey ({} bytes of ID)", id.len()),
         Kind::Unknown { code, .. } => format!("statement kind {code}, from a newer mush"),
     }
 }

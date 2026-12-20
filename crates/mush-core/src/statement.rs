@@ -55,6 +55,15 @@ impl Caps {
         Caps(self.0 | other.0)
     }
 
+    /// Only the rights in both.
+    pub fn and(self, other: Caps) -> Caps {
+        Caps(self.0 & other.0)
+    }
+
+    pub fn without(self, other: Caps) -> Caps {
+        Caps(self.0 & !other.0)
+    }
+
     /// Reads a list such as `view,user`.
     pub fn parse(list: &str) -> Option<Caps> {
         list.split(',')
@@ -148,6 +157,19 @@ pub enum Kind {
         number: u32,
         check: [u8; 32],
     },
+    /// A passkey of a browser becomes a controller. `public` is the SEC1 point of the P-256 key.
+    /// `rp` is the domain of the passkey, and `origins` are the pages that may use it.
+    PasskeyAdd {
+        id: Vec<u8>,
+        public: Vec<u8>,
+        rp: String,
+        origins: Vec<String>,
+        name: String,
+        caps: Caps,
+    },
+    PasskeyRemove {
+        id: Vec<u8>,
+    },
     /// A statement of a newer mush version.
     Unknown {
         code: u16,
@@ -185,6 +207,15 @@ impl Kind {
             Kind::Setting { name, value } => p(10, &(name, value)),
             Kind::ReleaseApprove { version, hash } => p(11, &(version, hash)),
             Kind::MeetingNext { number, check } => p(12, &(number, check)),
+            Kind::PasskeyAdd {
+                id,
+                public,
+                rp,
+                origins,
+                name,
+                caps,
+            } => p(13, &(id, public, rp, origins, name, caps)),
+            Kind::PasskeyRemove { id } => p(14, id),
             Kind::Unknown { code, data } => (*code, data.clone()),
         }
     }
@@ -218,6 +249,15 @@ impl Kind {
             10 => p(data).map(|(name, value)| Kind::Setting { name, value })?,
             11 => p(data).map(|(version, hash)| Kind::ReleaseApprove { version, hash })?,
             12 => p(data).map(|(number, check)| Kind::MeetingNext { number, check })?,
+            13 => p(data).map(|(id, public, rp, origins, name, caps)| Kind::PasskeyAdd {
+                id,
+                public,
+                rp,
+                origins,
+                name,
+                caps,
+            })?,
+            14 => p(data).map(|id| Kind::PasskeyRemove { id })?,
             _ => Kind::Unknown {
                 code,
                 data: data.to_vec(),
@@ -229,6 +269,7 @@ impl Kind {
         match self {
             Kind::Genesis { name, .. }
             | Kind::ControllerAdd { name, .. }
+            | Kind::PasskeyAdd { name, .. }
             | Kind::MachineJoin { name, .. } => good_name(name),
             Kind::InviteOpen { tags, .. } => tags.iter().all(|t| good_name(t)),
             Kind::MachineLabel { name, tags, .. } => {
