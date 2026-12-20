@@ -1,0 +1,2 @@
+n0: future write Ok(1); correct write after it Ok(1)
+n0: the record is now the FUTURE record: blocked

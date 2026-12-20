@@ -1,0 +1,2 @@
+dht: 32 keys read in 4.9s; records at [4, 5]; others {"SignedPacket was not found": 30}
+dht: the highest number gives the correct record

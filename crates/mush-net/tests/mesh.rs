@@ -1,0 +1,366 @@
+//! Real endpoints on this computer, with no internet.
+use iroh::address_lookup::memory::MemoryLookup;
+use mush_core::{Caps, Key, Kind, MachineState, Root, Secret, statement::join};
+use mush_net::{
+    Dir, InviteToken, Meeting, Net, Node, device,
+    node::{Tasks, join_mesh},
+    now_ms, recover,
+};
+use std::{path::PathBuf, time::Duration};
+use tokio::time::{Instant, sleep};
+
+struct World {
+    path: PathBuf,
+    lookup: MemoryLookup,
+    meeting: Meeting,
+    root: Root,
+}
+
+impl Drop for World {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+impl World {
+    fn new(name: &str) -> World {
+        let _ = tracing_subscriber::fmt()
+            .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+            .try_init();
+        let path = std::env::temp_dir().join(format!("mush-test-{name}-{}", std::process::id()));
+        let w = World {
+            path,
+            lookup: MemoryLookup::new(),
+            meeting: Meeting::memory(),
+            root: Root::generate(),
+        };
+        recover::init(&w.root, &w.dir("laptop"), "home", "laptop").unwrap();
+        w
+    }
+
+    fn net(&self) -> Net {
+        Net::Test(self.lookup.clone())
+    }
+
+    fn dir(&self, name: &str) -> Dir {
+        Dir::open(&self.path.join(name)).unwrap()
+    }
+
+    async fn open(&self, name: &str) -> Node {
+        Node::open(self.dir(name), self.net(), self.meeting.clone())
+            .await
+            .unwrap()
+    }
+
+    async fn start(&self, name: &str) -> (Node, Tasks) {
+        let n = self.open(name).await;
+        let t = n.start();
+        (n, t)
+    }
+
+    async fn join(&self, token: &InviteToken, name: &str) -> anyhow::Result<()> {
+        join_mesh(&self.dir(name), &self.net(), token, name).await
+    }
+}
+
+fn invite(by: &Node, uses: u32, members: Vec<Key>) -> InviteToken {
+    let key = Secret::generate();
+    let kind = Kind::InviteOpen {
+        key: key.public(),
+        uses,
+        not_after: now_ms() + 3_600_000,
+        tags: vec![],
+    };
+    by.sign(kind).unwrap();
+    InviteToken {
+        mesh: by.roster().mesh,
+        seed: *key.seed(),
+        members,
+    }
+}
+
+async fn until(what: &str, seconds: u64, f: impl Fn() -> bool) {
+    let end = Instant::now() + Duration::from_secs(seconds);
+    while !f() {
+        assert!(Instant::now() < end, "not in {seconds} s: {what}");
+        sleep(Duration::from_millis(50)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_life_of_a_mesh() {
+    let w = World::new("life");
+    let names = ["a", "b", "c", "d", "e"];
+    let laptop = w.open("laptop").await;
+    let t = laptop.start_accept();
+    let token = invite(&laptop, 5, vec![laptop.key()]);
+
+    // Five machines join through the laptop. Then the laptop goes away.
+    let mut nodes = vec![];
+    for n in names {
+        w.join(&token, n).await.unwrap();
+        nodes.push(w.start(n).await);
+    }
+    // A sixth machine is too much for the invite.
+    let e = w.join(&token, "f").await.unwrap_err();
+    assert!(format!("{e:#}").contains("refused"), "{e:#}");
+    let all = |nodes: &[(Node, Tasks)], f: &dyn Fn(&Node) -> bool| nodes.iter().all(|(n, _)| f(n));
+    until("all machines know all machines", 30, || {
+        all(&nodes, &|n| n.roster().machines.len() == 5)
+    })
+    .await;
+    until("all machines have the meeting key", 30, || {
+        all(&nodes, &|n| n.meeting_key().is_some())
+    })
+    .await;
+    until("all machines have news from all", 60, || {
+        all(&nodes, &|n| n.heard().len() >= 5)
+    })
+    .await;
+    drop(t);
+    laptop.close().await;
+    drop(laptop);
+
+    // A short command on the laptop: it reaches some machines, and the statement reaches all.
+    let laptop = w.open("laptop").await;
+    assert!(laptop.reach(3).await >= 3);
+    let a = nodes[0].0.key();
+    laptop
+        .sign(Kind::MachineLabel {
+            key: a,
+            name: Some("nas".into()),
+            tags: None,
+        })
+        .unwrap();
+    assert!(laptop.share().await >= 3);
+    laptop.close().await;
+    drop(laptop);
+    until("all machines know the new name", 10, || {
+        all(&nodes, &|n| n.roster().machines[&a].name == "nas")
+    })
+    .await;
+
+    // All machines restart at the same time, and get new ports.
+    for (n, t) in nodes.drain(..) {
+        drop(t);
+        n.close().await;
+    }
+    sleep(Duration::from_millis(300)).await;
+    for n in names {
+        nodes.push(w.start(n).await);
+    }
+    until("each machine has a neighbor again", 60, || {
+        all(&nodes, &|n| !n.connected().is_empty())
+    })
+    .await;
+
+    // The owner removes one machine. It cannot connect, and it does not get the new meeting key.
+    let laptop = w.open("laptop").await;
+    assert!(laptop.reach(3).await >= 1);
+    let gone = nodes.pop().unwrap();
+    let key = gone.0.key();
+    laptop.sign(Kind::MachineRemove { key }).unwrap();
+    let next = laptop
+        .meeting_keys()
+        .into_iter()
+        .find(|k| k.number == 1)
+        .unwrap();
+    laptop
+        .sign(Kind::MeetingNext {
+            number: 1,
+            check: next.check(),
+        })
+        .unwrap();
+    laptop.share().await;
+    until("all machines know the removal", 20, || {
+        all(&nodes, &|n| {
+            n.roster().machines[&key].state == MachineState::Removed
+        })
+    })
+    .await;
+    until("all others have meeting key 1", 70, || {
+        all(&nodes, &|n| n.meeting_key().is_some_and(|k| k.number == 1))
+    })
+    .await;
+    until("the removed machine is alone", 20, || {
+        gone.0.connected().is_empty()
+    })
+    .await;
+    assert_eq!(gone.0.reach(1).await, 0);
+    assert!(gone.0.meeting_key().is_none_or(|k| k.number == 0));
+    // The old invite does not help it.
+    drop(gone.1);
+    gone.0.close().await;
+    drop(gone.0);
+    std::fs::remove_file(w.path.join("e").join("roster")).unwrap();
+    let old = InviteToken {
+        members: vec![nodes[0].0.key(), nodes[1].0.key()],
+        ..token
+    };
+    assert!(w.join(&old, "e").await.is_err());
+
+    // A new laptop has only the 24 words.
+    laptop.close().await;
+    let lost = laptop.key();
+    drop(laptop);
+    until("a machine writes the meeting record", 60, || {
+        let Meeting::Memory(m) = &w.meeting else {
+            panic!()
+        };
+        m.lock().unwrap().contains_key(&next.sign)
+    })
+    .await;
+    let root = Root::from_words(&w.root.words()).unwrap();
+    let store = recover::find(&root, &w.net(), &w.meeting, &[])
+        .await
+        .unwrap();
+    assert_eq!(store.roster().machines[&a].name, "nas");
+    recover::take_control(&root, &w.dir("new"), store, "new", &[lost]).unwrap();
+    let new = w.open("new").await;
+    assert!(new.reach(3).await >= 3);
+    assert!(new.share().await >= 3);
+    until("the machines accept the new laptop only", 20, || {
+        all(&nodes, &|n| {
+            let r = n.roster();
+            r.caps(&new.key()) == Caps::ALL
+                && r.caps(&lost) == Caps::NONE
+                && r.meeting.unwrap().0 == 32
+        })
+    })
+    .await;
+    until("the machines have the new meeting key", 70, || {
+        all(&nodes, &|n| n.meeting_key().is_some_and(|k| k.number == 32))
+    })
+    .await;
+    // The old laptop cannot connect now.
+    let old = w.open("laptop").await;
+    assert_eq!(old.reach(1).await, 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_second_control_device() {
+    let w = World::new("device");
+    let laptop = w.open("laptop").await;
+    let phone = w.dir("phone");
+    let request = device::Request {
+        key: phone.key().unwrap().public(),
+        name: "phone".into(),
+    };
+    let request = device::Request::parse(&request.text()).unwrap();
+    let codes = std::sync::Mutex::new(vec![]);
+    let ask = async |c: &str| {
+        codes.lock().unwrap().push(c.to_owned());
+        true
+    };
+    let net = w.net();
+    let wait = device::wait_for_owner(&phone, &net, ask);
+    let approve = async {
+        sleep(Duration::from_millis(500)).await;
+        device::approve(&laptop, &request, Caps::VIEW.with(Caps::USER), ask).await
+    };
+    let (a, b) = tokio::join!(wait, approve);
+    a.unwrap();
+    b.unwrap();
+    let codes = codes.into_inner().unwrap();
+    assert_eq!(codes[0], codes[1]);
+    let store = phone.roster().unwrap().unwrap();
+    assert_eq!(
+        store.roster().caps(&request.key),
+        Caps::VIEW.with(Caps::USER)
+    );
+    // It has no `manage`, so it gets only the meeting key in use.
+    assert_eq!(phone.meeting().unwrap().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stranger_with_a_copy_of_the_roster_gets_nothing() {
+    let w = World::new("stranger");
+    let laptop = w.open("laptop").await;
+    let _t = laptop.start_accept();
+    // The stranger knows the mesh and an old roster, but it has no invite.
+    let mut store = laptop.store();
+    let dir = w.dir("stranger");
+    let me = dir.key().unwrap();
+    let false_invite = join(&Secret::generate(), &me, store.mesh(), "stranger").unwrap();
+    assert!(store.insert([false_invite]).0.is_empty());
+    dir.create_roster(&store).unwrap();
+    drop(dir);
+    invite(&laptop, 1, vec![]);
+    let before = laptop.store().top_hash();
+    let stranger = w.open("stranger").await;
+    // Its own statements do not help.
+    stranger
+        .sign(Kind::ControllerAdd {
+            key: me.public(),
+            name: "x".into(),
+            caps: Caps::ALL,
+        })
+        .unwrap_err();
+    assert!(stranger.connect(&laptop.key()).await.is_err());
+    assert_eq!(laptop.store().top_hash(), before);
+    assert_ne!(stranger.store().top_hash(), before);
+}
+
+#[test]
+fn a_power_failure_during_a_write() {
+    let w = World::new("power");
+    let file = w.path.join("laptop").join("roster");
+    let before = w.dir("laptop").roster().unwrap().unwrap();
+    let bytes = std::fs::read(&file).unwrap();
+    std::fs::write(&file, [&bytes[..], &[0, 0, 1, 0, 7, 7]].concat()).unwrap();
+    let store = w.dir("laptop").roster().unwrap().unwrap();
+    assert_eq!(store.roster(), before.roster());
+    assert_eq!(std::fs::read(&file).unwrap(), bytes);
+    // Only one process can use the folder.
+    let _one = w.dir("laptop");
+    assert!(Dir::open(&w.path.join("laptop")).is_err());
+}
+
+#[test]
+fn the_invite_text_is_short() {
+    let t = InviteToken {
+        mesh: mush_core::Id([1; 32]),
+        seed: [2; 32],
+        members: vec![Key([3; 32]), Key([4; 32])],
+    };
+    assert!(InviteToken::parse(&format!(" {}\n", t.text())).unwrap() == t);
+    assert!(t.text().len() < 200, "{}", t.text().len());
+    assert!(InviteToken::parse("mush1_xx").is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_control_device_opens_a_session() {
+    let w = World::new("sessions");
+    let laptop = w.open("laptop").await;
+    let t = laptop.start_accept();
+    let token = invite(&laptop, 1, vec![laptop.key()]);
+    w.join(&token, "a").await.unwrap();
+    let (a, _ta) = w.start("a").await;
+    a.set_handler(std::sync::Arc::new(|mut rx, mut tx| {
+        Box::pin(async move {
+            let mut b = [0; 5];
+            rx.read_exact(&mut b).await.unwrap();
+            tx.write_all(&b).await.unwrap();
+            tx.finish().unwrap();
+            let _ = tx.stopped().await;
+        })
+    }));
+    // The dialer reads the folder while the node of the laptop is open.
+    let d = mush_net::Dialer::open(&w.path.join("laptop"), &w.net())
+        .await
+        .unwrap();
+    let link = d.connect(&a.key()).await.unwrap();
+    let (mut rx, mut tx) = link.stream().await.unwrap();
+    tx.write_all(b"hello").await.unwrap();
+    let mut back = [0; 5];
+    rx.read_exact(&mut back).await.unwrap();
+    assert_eq!(&back, b"hello");
+    d.close().await;
+    // A machine has no rights for sessions.
+    let e = mush_net::Dialer::open(&w.path.join("a"), &w.net())
+        .await
+        .err()
+        .unwrap();
+    assert!(e.to_string().contains("right"), "{e:#}");
+    drop(t);
+}

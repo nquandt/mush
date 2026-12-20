@@ -1,0 +1,366 @@
+//! The side of the machine: the helper process, and the pipe from `mushd` to it.
+use anyhow::{Context, Result, bail};
+use mush_core::{Caps, Id, Key, Store};
+use mush_net::{Dir, Handler, Node, dir::read_roster_file, now_ms};
+use mush_ops::{
+    Op,
+    helper::{self, Gate},
+};
+use std::{
+    fs::{self, OpenOptions},
+    io::Write,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+
+/// The record of sessions gets a new file at this size. One old file stays.
+const MAX_RECORD: u64 = 1024 * 1024;
+
+fn worker_command() -> Vec<String> {
+    let me = std::env::current_exe().unwrap_or_else(|_| "mush".into());
+    vec![me.to_string_lossy().into_owned(), "worker".into()]
+}
+
+/// One line for each session: time, key, request, result.
+fn record(dir: &Path, key: &Key, op: &Op, result: &str) {
+    let path = dir.join("activity");
+    if fs::metadata(&path).is_ok_and(|m| m.len() > MAX_RECORD) {
+        let _ = fs::rename(&path, dir.join("activity.old"));
+    }
+    let line = format!(
+        "{}\t{key}\t{}\t{}\n",
+        now_ms() / 1000,
+        op.summary(),
+        result.escape_debug()
+    );
+    let mut o = OpenOptions::new();
+    o.append(true).create(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    if let Err(e) = o.open(&path).and_then(|mut f| f.write_all(line.as_bytes())) {
+        tracing::warn!("cannot write the record of sessions: {e}");
+    }
+}
+
+fn caps(store: &Store, key: &Key) -> Result<Caps> {
+    if store.roster().needs_update {
+        bail!("this machine needs a newer mush before it can accept a session");
+    }
+    Ok(store.roster().caps(key))
+}
+
+/// For a machine with no helper: `mushd` does the sessions itself, as its own account.
+struct Alone {
+    node: Node,
+    dir: PathBuf,
+}
+
+impl Gate for Alone {
+    fn mesh(&self) -> Id {
+        self.node.roster().mesh
+    }
+    fn machine(&self) -> Key {
+        self.node.key()
+    }
+    fn caps(&self, key: &Key) -> Result<Caps> {
+        caps(&self.node.store(), key)
+    }
+    fn default_user(&self) -> Option<String> {
+        None
+    }
+    fn can_change_user(&self) -> bool {
+        mush_platform::can_change_user()
+    }
+    fn record(&self, key: &Key, op: &Op, result: &str) {
+        record(&self.dir, key, op, result);
+    }
+    fn worker(&self) -> Vec<String> {
+        worker_command()
+    }
+}
+
+pub fn alone(node: &Node, dir: &Path) -> Handler {
+    let gate = Arc::new(Alone {
+        node: node.clone(),
+        dir: dir.to_owned(),
+    });
+    Arc::new(move |rx, tx| {
+        let gate = gate.clone();
+        Box::pin(async move {
+            if let Err(e) = helper::serve(&*gate, Box::new(rx), Box::new(tx)).await {
+                tracing::debug!("session: {e:#}");
+            }
+        })
+    })
+}
+
+/// `mushd` moves the bytes of each session to the helper.
+pub fn through(socket: String) -> Handler {
+    Arc::new(move |rx, tx| {
+        let socket = socket.clone();
+        Box::pin(async move {
+            match ipc::connect(&socket).await {
+                Ok(mut s) => {
+                    if s.write_u8(crate::update::SESSION).await.is_ok() {
+                        pipe(rx, tx, s).await
+                    }
+                }
+                Err(e) => tracing::error!("the helper does not answer at {socket}: {e}"),
+            }
+        })
+    })
+}
+
+async fn pipe(
+    mut rx: impl AsyncRead + Unpin,
+    mut tx: impl AsyncWrite + Unpin,
+    local: impl AsyncRead + AsyncWrite,
+) {
+    let (mut from_helper, mut to_helper) = tokio::io::split(local);
+    // The end of one direction is the end of the session: each side says `Bye` or an exit code first.
+    tokio::select! {
+        _ = tokio::io::copy(&mut rx, &mut to_helper) => {}
+        _ = tokio::io::copy(&mut from_helper, &mut tx) => {
+            let _ = tx.shutdown().await;
+        }
+    }
+}
+
+/// What the installer tells the helper. Only an administrator can write this file.
+pub struct Config {
+    pub machine: Key,
+    /// The folder of `mushd`.
+    pub daemon: PathBuf,
+    /// The account of the person who installed mush.
+    pub user: Option<String>,
+}
+
+impl Config {
+    pub fn write(&self, dir: &Path) -> Result<()> {
+        let user = self.user.as_deref().unwrap_or("");
+        let text = format!(
+            "machine={}\ndaemon={}\nuser={user}\n",
+            self.machine,
+            self.daemon.display()
+        );
+        fs::write(dir.join("config"), text).context("cannot write the settings of the helper")
+    }
+
+    pub fn read(dir: &Path) -> Result<Config> {
+        let path = dir.join("config");
+        let text =
+            fs::read_to_string(&path).with_context(|| format!("cannot read {}", path.display()))?;
+        let get = |name: &str| {
+            text.lines()
+                .filter_map(|l| l.split_once('='))
+                .find(|(n, _)| n.trim() == name)
+                .map(|(_, v)| v.trim())
+                .filter(|v| !v.is_empty())
+        };
+        Ok(Config {
+            machine: get("machine").context("`machine` is missing")?.parse()?,
+            daemon: get("daemon").context("`daemon` is missing")?.into(),
+            user: get("user").map(String::from),
+        })
+    }
+}
+
+/// The helper: a process with administrator rights and its own copy of the roster.
+struct Helper {
+    dir: Dir,
+    config: Config,
+    store: Mutex<Store>,
+}
+
+impl Helper {
+    /// Gets new statements from `mushd`. It can hide a statement, but it cannot make one,
+    /// and it cannot take back one that the helper has.
+    fn update(&self) -> Result<()> {
+        let theirs = read_roster_file(&self.config.daemon)?;
+        let mut mine = self.store.lock().unwrap_or_else(|e| e.into_inner());
+        let mut copy = mine.clone();
+        let (new, _) = copy.insert(theirs.statements().cloned());
+        if !new.is_empty() {
+            self.dir.append(new.iter().filter_map(|id| copy.get(id)))?;
+            *mine = copy;
+        }
+        Ok(())
+    }
+}
+
+impl Gate for Helper {
+    fn mesh(&self) -> Id {
+        self.store.lock().unwrap_or_else(|e| e.into_inner()).mesh()
+    }
+    fn machine(&self) -> Key {
+        self.config.machine
+    }
+    fn caps(&self, key: &Key) -> Result<Caps> {
+        if let Err(e) = self.update() {
+            tracing::warn!("the helper uses its last roster: {e:#}");
+        }
+        caps(&self.store.lock().unwrap_or_else(|e| e.into_inner()), key)
+    }
+    fn default_user(&self) -> Option<String> {
+        self.config.user.clone()
+    }
+    fn can_change_user(&self) -> bool {
+        mush_platform::can_change_user()
+    }
+    fn record(&self, key: &Key, op: &Op, result: &str) {
+        record(self.dir.path(), key, op, result);
+    }
+    fn worker(&self) -> Vec<String> {
+        worker_command()
+    }
+}
+
+/// `mush helper --setup`: the installer runs it as an administrator after `mush join`.
+pub fn setup(dir: Dir, daemon: &Path, user: Option<String>) -> Result<()> {
+    let daemon = fs::canonicalize(daemon).context("the folder of mushd is missing")?;
+    let machine = mush_net::dir::read_key_file(&daemon)?;
+    let store = read_roster_file(&daemon)?;
+    match dir.roster()? {
+        Some(mine) if mine.mesh() != store.mesh() => {
+            bail!(
+                "the helper is already in a different mesh. Remove {}",
+                dir.path().display()
+            )
+        }
+        Some(_) => {}
+        None => dir.create_roster(&store)?,
+    }
+    Config {
+        machine,
+        daemon,
+        user,
+    }
+    .write(dir.path())?;
+    println!("The helper is ready for the machine {}.", machine.short());
+    Ok(())
+}
+
+/// `mush helper`: answers `mushd` on a local socket.
+pub async fn run_helper(dir: Dir, socket: &str) -> Result<()> {
+    let config = Config::read(dir.path())?;
+    let store = dir
+        .roster()?
+        .context("the helper has no roster. Install mush again")?;
+    eprintln!("mush helper {}: {socket}", env!("CARGO_PKG_VERSION"));
+    let daemon = config.daemon.clone();
+    let files = Arc::new(crate::update::HelperFiles {
+        dir: dir.path().to_owned(),
+        daemon: daemon.clone(),
+    });
+    let gate = Arc::new(Helper {
+        dir,
+        config,
+        store: Mutex::new(store),
+    });
+    tokio::spawn(crate::update::watch(files.clone()));
+    ipc::listen(socket, &daemon, move |mut r, w| {
+        let gate = gate.clone();
+        let files = files.clone();
+        tokio::spawn(async move {
+            let result = match r.read_u8().await {
+                Ok(crate::update::SESSION) => helper::serve(&*gate, r, w).await,
+                Ok(kind) => {
+                    let approved = || {
+                        if let Err(e) = gate.update() {
+                            tracing::warn!("the helper uses its last roster: {e:#}");
+                        }
+                        let store = gate.store.lock().unwrap_or_else(|e| e.into_inner());
+                        store.roster().releases.clone()
+                    };
+                    crate::update::serve_helper(&files, approved, kind, r, w).await
+                }
+                Err(e) => Err(e.into()),
+            };
+            if let Err(e) = result {
+                tracing::warn!("request of mushd: {e:#}");
+            }
+        });
+    })
+    .await
+}
+
+#[cfg(unix)]
+pub mod ipc {
+    use super::*;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt, chown};
+    use tokio::net::{UnixListener, UnixStream};
+
+    pub async fn connect(path: &str) -> std::io::Result<UnixStream> {
+        UnixStream::connect(path).await
+    }
+
+    pub async fn listen(
+        path: &str,
+        daemon: &Path,
+        new: impl Fn(Box<dyn AsyncRead + Send + Unpin>, Box<dyn AsyncWrite + Send + Unpin>),
+    ) -> Result<()> {
+        if let Some(parent) = Path::new(path).parent() {
+            // Other accounts must reach the socket, so the folder is 0755.
+            use std::os::unix::fs::DirBuilderExt;
+            fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o755)
+                .create(parent)?;
+        }
+        let _ = fs::remove_file(path);
+        let l = UnixListener::bind(path).with_context(|| format!("cannot open {path}"))?;
+        // Only root and the group of `mushd` can connect.
+        let group = fs::metadata(daemon)
+            .context("the folder of mushd is missing")?
+            .gid();
+        chown(path, None, Some(group))?;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o660))?;
+        loop {
+            let (r, w) = l.accept().await?.0.into_split();
+            new(Box::new(r), Box::new(w));
+        }
+    }
+}
+
+#[cfg(windows)]
+pub mod ipc {
+    use super::*;
+    use std::time::Duration;
+    use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeClient, NamedPipeServer};
+
+    const BUSY: i32 = 231;
+
+    pub async fn connect(path: &str) -> std::io::Result<NamedPipeClient> {
+        let mut tries = 0;
+        loop {
+            match ClientOptions::new().open(path) {
+                // The helper makes the next instance in some milliseconds.
+                Err(e) if e.raw_os_error() == Some(BUSY) && tries < 100 => {
+                    tries += 1;
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                r => return r,
+            }
+        }
+    }
+
+    fn server(path: &str, first: bool) -> Result<NamedPipeServer> {
+        mush_platform::pipe_server(path, first).with_context(|| format!("cannot open {path}"))
+    }
+
+    pub async fn listen(
+        path: &str,
+        _daemon: &Path,
+        new: impl Fn(Box<dyn AsyncRead + Send + Unpin>, Box<dyn AsyncWrite + Send + Unpin>),
+    ) -> Result<()> {
+        // `first` fails if a different program has the name already.
+        let mut next = server(path, true)?;
+        loop {
+            next.connect().await?;
+            let s = std::mem::replace(&mut next, server(path, false)?);
+            let (r, w) = tokio::io::split(s);
+            new(Box::new(r), Box::new(w));
+        }
+    }
+}

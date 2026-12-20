@@ -1,0 +1,156 @@
+//! The messages between two devices, the presence record and the invite text.
+use anyhow::{Context, Result, bail};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
+use iroh::{
+    EndpointAddr, TransportAddr,
+    endpoint::{RecvStream, SendStream},
+};
+use mush_core::{Id, Key, MeetingKey, Secret, sync};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use std::time::Duration;
+use tokio::time::timeout;
+
+/// A frame can contain a full sync message.
+const MAX_FRAME: usize = sync::MAX_MESSAGE + 64;
+/// A stranger can send only small frames.
+pub const SMALL_FRAME: usize = 8 * 1024 + 64;
+pub const MAX_PRESENCE: usize = 1024;
+/// A peer that sends nothing for this time has a fault.
+pub const PATIENCE: Duration = Duration::from_secs(30);
+
+#[derive(Debug, Serialize, Deserialize)]
+pub enum Msg {
+    Sync(sync::Message),
+    /// New statements, and the hash of the full set of the sender.
+    Push {
+        top: [u8; 32],
+        list: Vec<Vec<u8>>,
+    },
+    /// Presence records, with the seconds since the sender heard each one.
+    Presence(Vec<(Vec<u8>, u64)>),
+    AskPresence,
+    AskMeeting,
+    Meeting(Option<MeetingKey>),
+    AskGenesis,
+    Genesis(Vec<u8>),
+    /// A `machine.join` statement.
+    Join(Vec<u8>),
+    /// The machine is in the mesh. This is the genesis.
+    Joined(Vec<u8>),
+    /// A different machine has this name. Use the new one.
+    NameTaken(String),
+    Refused(String),
+    /// The statements show that the sender is a member. It can sync now.
+    Again,
+}
+
+pub async fn send(to: &mut SendStream, m: &impl Serialize) -> Result<()> {
+    let bytes = postcard::to_stdvec(m)?;
+    if bytes.len() > MAX_FRAME {
+        bail!("a message of {} bytes is too large", bytes.len());
+    }
+    timeout(PATIENCE, async {
+        to.write_all(&(bytes.len() as u32).to_be_bytes()).await?;
+        to.write_all(&bytes).await
+    })
+    .await
+    .context("the other device does not read")??;
+    Ok(())
+}
+
+pub async fn receive<T: DeserializeOwned>(from: &mut RecvStream) -> Result<T> {
+    receive_within(from, MAX_FRAME, PATIENCE).await
+}
+
+pub async fn receive_within<T: DeserializeOwned>(
+    from: &mut RecvStream,
+    max: usize,
+    wait: Duration,
+) -> Result<T> {
+    let read = async {
+        let mut size = [0; 4];
+        from.read_exact(&mut size).await?;
+        let size = u32::from_be_bytes(size) as usize;
+        if size > max {
+            bail!("a message of {size} bytes is too large");
+        }
+        let mut bytes = vec![0; size];
+        from.read_exact(&mut bytes).await?;
+        Ok(bytes)
+    };
+    let bytes = timeout(wait, read)
+        .await
+        .context("the other device does not answer")??;
+    match postcard::take_from_bytes(&bytes) {
+        Ok((m, [])) => Ok(m),
+        _ => bail!("the other device sent a wrong message"),
+    }
+}
+
+/// A short report that each member sends about itself.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Presence {
+    pub mesh: Id,
+    pub key: Key,
+    /// The highest number wins. It is the time in milliseconds, but always more than the last one.
+    pub number: u64,
+    pub version: String,
+    pub os: String,
+    pub addrs: Vec<TransportAddr>,
+}
+
+const SIGN: &[u8] = b"mush presence v1\0";
+
+impl Presence {
+    pub fn sign(&self, secret: &Secret) -> Result<Vec<u8>> {
+        let mut bytes = postcard::to_stdvec(self)?;
+        let signature = secret.sign(&[SIGN, &bytes].concat());
+        bytes.extend_from_slice(&signature);
+        Ok(bytes)
+    }
+
+    pub fn parse(bytes: &[u8], mesh: Id) -> Option<Presence> {
+        let (body, signature) = bytes
+            .split_last_chunk::<64>()
+            .filter(|_| bytes.len() <= MAX_PRESENCE)?;
+        let p: Presence = postcard::from_bytes(body).ok()?;
+        (p.mesh == mesh && p.key.verify(&[SIGN, body].concat(), signature)).then_some(p)
+    }
+
+    pub fn addr(&self) -> Option<EndpointAddr> {
+        Some(EndpointAddr::from_parts(
+            endpoint_id(&self.key)?,
+            self.addrs.iter().cloned(),
+        ))
+    }
+}
+
+pub fn endpoint_id(key: &Key) -> Option<iroh::EndpointId> {
+    iroh::EndpointId::from_bytes(&key.0).ok()
+}
+
+/// The text that a person gives to a new machine.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InviteToken {
+    pub mesh: Id,
+    pub seed: [u8; 32],
+    /// Members that the new machine can dial.
+    pub members: Vec<Key>,
+}
+
+const INVITE: &str = "mush1_";
+
+impl InviteToken {
+    pub fn text(&self) -> String {
+        format!(
+            "{INVITE}{}",
+            B64.encode(postcard::to_stdvec(self).expect("plain data always encodes"))
+        )
+    }
+
+    pub fn parse(text: &str) -> Result<InviteToken> {
+        let wrong = "this is not a mush invite. An invite starts with `mush1_`";
+        let body = text.trim().strip_prefix(INVITE).context(wrong)?;
+        postcard::from_bytes(&B64.decode(body).context(wrong)?).context(wrong)
+    }
+}

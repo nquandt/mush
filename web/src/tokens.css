@@ -1,0 +1,98 @@
+/*
+ * All colors of the portal. Nothing else in the code names a color.
+ * Light follows the approved design canvas; dark is neutral grays only
+ * (no tinted backgrounds). Text pairs are >= 4.5:1 in both themes.
+ */
+:root {
+  color-scheme: light;
+
+  /* surfaces */
+  --bg: #f3f5f4;
+  --bg-side: #e9eeec;
+  --surface: #ffffff;
+  --surface-sunk: #e8edeb;
+  --row-hover: #e8edeb;
+  --row-current: #e1f0ec;
+
+  /* text */
+  --text: #15211d;         /* 16.6:1 on --surface */
+  --text-muted: #53605b;   /*  6.6:1 on --surface, 5.6:1 on --surface-sunk */
+  --text-on-accent: #ffffff;
+  --text-on-strong: #ffffff;
+
+  /* lines */
+  --line: #d5dcd9;         /* dividers */
+  --line-strong: #7d8984;  /* control borders, 3.6:1 (non-text) */
+
+  /* accent (links, primary buttons, focus, selection) */
+  --accent: #0a6a5b;       /* 6.5:1 on --surface */
+  --accent-hover: #074b40;
+  --strong: #15211d;       /* dark button for "are you sure" actions */
+
+  /* meaning */
+  --warn-text: #6f4a00;    /* relay, "New", 7.0:1 on --warn-bg */
+  --warn-bg: #fff0cc;
+  --root: #a63c06;         /* root session title, root buttons, 6.4:1 */
+  --root-bg: #ffffff;
+  --danger: #b42318;       /* remove, errors, 6.6:1 */
+  --danger-bg: #fdecea;
+  --ok: #0a6a5b;
+  --ok-bg: #e1f0ec;
+  --hold-text: #53605b;
+  --hold-bg: #e8edeb;
+
+  /* terminal (neutral in both themes) */
+  --term-bg: #161616;
+  --term-text: #ededed;
+  --term-frame: #d5dcd9;
+
+  --shadow: 0 8px 28px rgba(0, 0, 0, 0.18);
+  --scrim: rgba(0, 0, 0, 0.35);
+
+  /* type and shape */
+  --font: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --mono: ui-monospace, 'Cascadia Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
+  --radius: 6px;
+  --radius-lg: 8px;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+
+  --bg: #111111;
+  --bg-side: #161616;
+  --surface: #1a1a1a;
+  --surface-sunk: #222222;
+  --row-hover: #242424;
+  --row-current: #2a2a2a;
+
+  --text: #ededed;         /* 14.9:1 on --surface */
+  --text-muted: #a8a8a8;   /*  7.3:1 on --surface, 6.7:1 on --surface-sunk */
+  --text-on-accent: #111111;
+  --text-on-strong: #111111;
+
+  --line: #2e2e2e;
+  --line-strong: #757575;
+
+  --accent: #6fd0bb;       /* 9.5:1 on --surface */
+  --accent-hover: #9be3d3;
+  --strong: #ededed;
+
+  --warn-text: #f2c566;    /* 8.9:1 on --warn-bg */
+  --warn-bg: #2a2a2a;
+  --root: #ffa271;         /* 8.8:1 on --surface */
+  --root-bg: #1a1a1a;
+  --danger: #ff8a80;       /* 7.6:1 on --surface */
+  --danger-bg: #2a2a2a;
+  --ok: #6fd0bb;
+  --ok-bg: #2a2a2a;
+  --hold-text: #a8a8a8;
+  --hold-bg: #2a2a2a;
+
+  --term-bg: #0c0c0c;
+  --term-text: #ededed;
+  --term-frame: #2e2e2e;
+
+  --shadow: 0 8px 28px rgba(0, 0, 0, 0.6);
+  --scrim: rgba(0, 0, 0, 0.6);
+}

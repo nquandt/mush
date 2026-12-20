@@ -1,0 +1,21 @@
+[package]
+name = "meeting-record"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+pkarr = "9"
+anyhow = "1"
+base64 = "0.22"
+bip39 = "3"
+blake3 = "1"
+chacha20poly1305 = "0.11"
+getrandom = "0.4"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
+
+[profile.dev]
+debug = 0
+incremental = false

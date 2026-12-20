@@ -1,0 +1,6 @@
+relay: 64 KiB in 504.21ms = 130 kB/s
+relay: 256 KiB in 2.10s = 125 kB/s
+relay: 1024 KiB in 8.40s = 125 kB/s
+relay: during a copy, 4 small requests: middle 3s, slowest 16s
+relay: 3072 KiB copy took 25.3s
+relay: copy in pieces: 124 kB/s; 65 small requests: middle 98ms, slowest 180ms

@@ -1,0 +1,8 @@
+<!doctype html><meta charset="utf-8"><title>Spike 5</title><pre id="out">wait</pre>
+<script type="module">
+import init, { dial } from './pkg/browser.js';
+const out = document.getElementById('out'), id = location.hash.slice(1);
+let r; try { await init(); r = 'OK ' + await dial(id, 262144); } catch (e) { r = 'ERROR ' + e; }
+out.textContent = r;
+await fetch('/result', { method: 'POST', body: r });
+</script>

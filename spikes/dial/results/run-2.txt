@@ -1,0 +1,39 @@
+=== win dials lin, n0
+n0: ready after 260.6ms
+n0: connected after 206ms
+n0: path at 206ms: relay use1-1.relay.n0.iroh.link., round trip 59.9ms
+n0: path at 290ms: direct IPv4 private, round trip 316.2µs
+n0: small request, middle of 10: 311.3µs
+n0: 2 MiB in 17.9ms = 116.9 MB/s on direct IPv4 private
+n0: ready after 251.2ms
+n0: connected after 66ms
+n0: path at 66ms: relay use1-1.relay.n0.iroh.link., round trip 60.6ms
+n0: path at 150ms: direct IPv4 private, round trip 372.1µs
+n0: small request, middle of 10: 321.1µs
+n0: 2 MiB in 18.0ms = 116.3 MB/s on direct IPv4 private
+sed: can't read /proc//status: No such file or directory
+sed: can't read /proc//status: No such file or directory
+sed: can't read /proc//status: No such file or directory
+sed: can't read /proc//status: No such file or directory
+=== win dials lin, relay
+relay: ready after 1.2s
+relay: connected after 184ms
+relay: path at 184ms: relay use1-1.relay.n0.iroh.link., round trip 61.3ms
+relay: small request, middle of 10: 58.1ms
+relay: 2 MiB in 16.8s = 0.1 MB/s on relay use1-1.relay.n0.iroh.link.
+relay: ready after 1.2s
+relay: connected after 68ms
+relay: path at 68ms: relay use1-1.relay.n0.iroh.link., round trip 61.1ms
+relay: small request, middle of 10: 58.9ms
+relay: 2 MiB in 16.8s = 0.1 MB/s on relay use1-1.relay.n0.iroh.link.
+=== win dials lin, lan
+lan: ready after 32.4ms
+lan: connected after 2s
+lan: path at 2s: direct IPv4 private, round trip 1.3ms
+lan: small request, middle of 10: 335.7µs
+lan: 2 MiB in 16.5ms = 126.7 MB/s on direct IPv4 private
+lan: ready after 22.1ms
+lan: connected after 2s
+lan: path at 2s: direct IPv4 private, round trip 1.2ms
+lan: small request, middle of 10: 365.9µs
+lan: 2 MiB in 14.3ms = 147.1 MB/s on direct IPv4 private

@@ -1,0 +1,64 @@
+Sun Dec 20 05:28:07 UTC 2026
+> find dht
+Error: SignedPacket was not found
+  exit 1
+> publish dht 20
+dht: wrote 20 IDs, first 488be6fb in 4.7s, 29
+  exit 0
+> find dht
+dht: found 20 IDs, first 488be6fb in 3.1s, age 2 s
+  exit 0
+> find dht
+dht: found 20 IDs, first 488be6fb in 2.8s, age 2 s
+  exit 0
+> find dht
+dht: found 20 IDs, first 488be6fb in 3.4s, age 2 s
+  exit 0
+> old dht
+dht: old write gave Ok(45); the record is now 20 IDs, first 488be6fb
+  exit 0
+> publish dht 5
+dht: wrote 5 IDs, first 6a3b87b0 in 3.2s, 30
+  exit 0
+> find dht
+dht: found 5 IDs, first 6a3b87b0 in 3.0s, age 2 s
+  exit 0
+> race dht
+dht: A 2 IDs, first 387b3735 Ok(39)
+dht: B 3 IDs, first 68cf2f50 Ok(23)
+dht: read 1: 3 IDs, first 68cf2f50
+dht: read 2: 3 IDs, first 68cf2f50
+dht: read 3: 3 IDs, first 68cf2f50
+dht: read 4: 3 IDs, first 68cf2f50
+dht: read 5: 3 IDs, first 68cf2f50
+dht: read 6: 3 IDs, first 68cf2f50
+  exit 0
+> repeat dht
+dht: 20 writes in 42.4s, no refusal
+  exit 0
+> find dht
+dht: found 1 IDs, first 3cf16190 in 3.2s, age 2 s
+  exit 0
+> other words
+> find dht
+Error: SignedPacket was not found
+  exit 1
+##### maximum size on n0
+> publish n0 20
+n0: wrote 20 IDs, first a74477a2 in 641.9ms, 1
+  exit 0
+> find n0
+n0: found 20 IDs, first a74477a2 in 637.6ms, age 0 s
+  exit 0
+##### does n0 copy records to the DHT?
+> find dht
+Error: SignedPacket was not found
+  exit 1
+##### records that nobody writes again
+> publish n0 4
+n0: wrote 4 IDs, first 248e15e4 in 634.4ms, 1
+  exit 0
+> publish dht 4
+dht: wrote 4 IDs, first f9e58bae in 5.2s, 100
+  exit 0
+Sun Dec 20 05:30:00 UTC 2026

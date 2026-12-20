@@ -1,0 +1,23 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+exclude = ["spikes"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.91"
+license-file = "LICENSE.md"
+publish = false
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.release]
+strip = true
+opt-level = "s"
+lto = "thin"
+
+# Signature checks are very slow without optimization.
+[profile.dev.package."*"]
+opt-level = 3

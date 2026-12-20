@@ -1,0 +1,94 @@
+=== win dials win, n0
+n0: ready after 250.2ms
+n0: connected after 612ms
+n0: path at 612ms: relay use1-1.relay.n0.iroh.link., round trip 60.1ms
+n0: path at 697ms: direct IPv4 private, round trip 187.4µs
+n0: small request, middle of 10: 178.6µs
+n0: 2 MiB in 16.1ms = 130.1 MB/s on direct IPv4 private
+n0: ready after 271.6ms
+n0: connected after 612ms
+n0: path at 612ms: relay use1-1.relay.n0.iroh.link., round trip 60.1ms
+n0: path at 698ms: direct IPv4 private, round trip 172.1µs
+n0: small request, middle of 10: 163.6µs
+n0: 2 MiB in 15.3ms = 136.7 MB/s on direct IPv4 private
+listener memory 5.9 MB private, 26.8 MB working set
+=== win dials win, relay
+relay: ready after 1.2s
+relay: connected after 191ms
+relay: path at 191ms: relay use1-1.relay.n0.iroh.link., round trip 61.2ms
+relay: small request, middle of 10: 57.9ms
+relay: 2 MiB in 16.9s = 0.1 MB/s on relay use1-1.relay.n0.iroh.link.
+relay: ready after 1.2s
+relay: connected after 67ms
+relay: path at 67ms: relay use1-1.relay.n0.iroh.link., round trip 61.3ms
+relay: small request, middle of 10: 58.6ms
+relay: 2 MiB in 16.8s = 0.1 MB/s on relay use1-1.relay.n0.iroh.link.
+=== win dials win, lan
+lan: ready after 23.1ms
+lan: connected after 469ms
+lan: path at 469ms: direct IPv4 private, round trip 1.0ms
+lan: small request, middle of 10: 161.9µs
+lan: 2 MiB in 14.8ms = 142.0 MB/s on direct IPv4 private
+lan: ready after 21.9ms
+lan: connected after 729ms
+lan: path at 729ms: direct IPv4 private, round trip 870.6µs
+lan: small request, middle of 10: 149.0µs
+lan: 2 MiB in 14.8ms = 142.1 MB/s on direct IPv4 private
+=== lin dials win, n0
+n0: ready after 249.6ms
+n0: connected after 194ms
+n0: path at 194ms: relay use1-1.relay.n0.iroh.link., round trip 61.1ms
+n0: path at 278ms: direct IPv4 private, round trip 329.6µs
+n0: small request, middle of 10: 365.2µs
+n0: 2 MiB in 13.3ms = 157.7 MB/s on direct IPv4 private
+n0: ready after 244.7ms
+n0: connected after 70ms
+n0: path at 70ms: relay use1-1.relay.n0.iroh.link., round trip 61.5ms
+n0: path at 154ms: direct IPv4 private, round trip 1.9ms
+n0: small request, middle of 10: 371.2µs
+n0: 2 MiB in 14.3ms = 146.2 MB/s on direct IPv4 private
+listener memory 4.4 MB private, 24.5 MB working set
+listener memory 5.8 MB private, 26.0 MB working set
+listener memory 6.2 MB private, 27.1 MB working set
+listener memory 6.0 MB private, 26.0 MB working set
+=== lin dials win, relay
+relay: ready after 1.2s
+relay: connected after 187ms
+relay: path at 187ms: relay use1-1.relay.n0.iroh.link., round trip 60.8ms
+relay: small request, middle of 10: 59.1ms
+relay: 2 MiB in 16.8s = 0.1 MB/s on relay use1-1.relay.n0.iroh.link.
+relay: ready after 1.2s
+relay: connected after 69ms
+relay: path at 69ms: relay use1-1.relay.n0.iroh.link., round trip 62.4ms
+relay: small request, middle of 10: 58.2ms
+relay: 2 MiB in 16.8s = 0.1 MB/s on relay use1-1.relay.n0.iroh.link.
+=== lin dials win, lan
+lan: ready after 7.2ms
+Error: no connection in 30 s
+
+Caused by:
+    deadline has elapsed
+lan: ready after 6.3ms
+Error: no connection in 30 s
+
+Caused by:
+    deadline has elapsed
+=== win dials lin, n0
+no listener:
+ready after 254.4ms
+c22ddacd1b88433552626c3a4bcceec4c2499589b7a26ec
+=== win dials lin, relay
+no listener:
+ready after 1.2s
+eb425f38570f4ca42264a265338165a0d02e2cb47b6d80e05b
+=== win dials lin, lan
+lan: ready after 63.0ms
+lan: connected after 41ms
+lan: path at 41ms: direct IPv4 private, round trip 1.3ms
+lan: small request, middle of 10: 342.9µs
+lan: 2 MiB in 18.9ms = 110.9 MB/s on direct IPv4 private
+lan: ready after 22.9ms
+lan: connected after 844ms
+lan: path at 845ms: direct IPv4 private, round trip 1.4ms
+lan: small request, middle of 10: 299.7µs
+lan: 2 MiB in 18.1ms = 115.7 MB/s on direct IPv4 private

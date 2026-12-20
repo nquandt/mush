@@ -1,0 +1,1173 @@
+//! `mush ui`: the local portal. The API is in `docs/portal-api.md`.
+//!
+//! The server listens only on 127.0.0.1. Each start makes a new random token, and the server
+//! checks `Host` and `Origin`, so other web pages and other accounts cannot use it.
+use crate::{Place, owner, update};
+use anyhow::{Context, Result, anyhow, bail};
+use axum::{
+    Json, Router,
+    body::Body,
+    extract::{
+        DefaultBodyLimit, Query, Request, State,
+        ws::{Message, WebSocket, WebSocketUpgrade},
+    },
+    http::{HeaderValue, StatusCode, header},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
+    routing::{get, post, put},
+};
+use futures_util::StreamExt;
+use include_dir::{Dir as Files, include_dir};
+use mush_core::{Caps, Key, Kind, MachineState, Secret, release};
+use mush_net::{Dialer, Endpoint, InviteToken, Node, now_ms, session::Link};
+use mush_ops::{
+    Down, Op, Up, What, Who,
+    client::{Session, Worker, worker},
+    worker::Type,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use tokio::{
+    io::AsyncWriteExt, net::TcpListener, sync::Semaphore, task::JoinSet, time::timeout,
+};
+
+/// The pages, from `web/dist`. `build.rs` makes an empty page if the folder is missing.
+static PAGES: Files = include_dir!("$CARGO_MANIFEST_DIR/../../web/dist");
+
+const DEFAULT_PORT: u16 = 7120;
+/// Do not dial more machines than this at the same time.
+const AT_ONCE: usize = 20;
+
+struct App {
+    node: Node,
+    /// One endpoint for all the sessions. A new endpoint each time is slow.
+    ep: Endpoint,
+    token: String,
+    port: u16,
+    /// With `--host`: the public name and the check of the Access login, in place of the token.
+    remote: Option<(String, crate::access::Access)>,
+    /// A temporary folder for copies, below the folder of this device.
+    work: PathBuf,
+    /// Only one sign at a time, so two changes do not make a fork in the history.
+    sign: tokio::sync::Mutex<()>,
+}
+
+type Shared = Arc<App>;
+
+/// An error for the page: a status and a text for a person.
+struct Fail(StatusCode, String);
+
+impl IntoResponse for Fail {
+    fn into_response(self) -> Response {
+        (self.0, Json(json!({ "error": self.1 }))).into_response()
+    }
+}
+
+impl From<anyhow::Error> for Fail {
+    fn from(e: anyhow::Error) -> Fail {
+        Fail(StatusCode::BAD_GATEWAY, format!("{e:#}"))
+    }
+}
+
+type Answer<T> = Result<T, Fail>;
+
+fn bad(text: impl Into<String>) -> Fail {
+    Fail(StatusCode::BAD_REQUEST, text.into())
+}
+
+fn key(text: &str) -> Answer<Key> {
+    text.parse().map_err(|_| bad(format!("\"{text}\" is not a key")))
+}
+
+/// The portal behind a Cloudflare Tunnel with Access. See `mush ui --help`.
+pub struct Remote {
+    pub host: String,
+    pub team: String,
+    pub aud: String,
+    pub emails: Vec<String>,
+}
+
+pub async fn run(p: &Place, port: Option<u16>, open: bool, remote: Option<Remote>) -> Result<()> {
+    let remote = remote
+        .map(|r| {
+            if r.host.is_empty() || r.host.contains(['/', ':', ' ']) {
+                bail!("--host is a name such as mush.example.com");
+            }
+            Ok((r.host.to_lowercase(), crate::access::Access::new(r.team, r.aud, r.emails)?))
+        })
+        .transpose()?;
+    let node = p.node().await?;
+    owner::need(&node, Caps::VIEW)?;
+    node.reach(3).await;
+    let work = node.start();
+    let ep = node.net().bind_temporary().await?;
+    let listener = match TcpListener::bind(("127.0.0.1", port.unwrap_or(DEFAULT_PORT))).await {
+        Ok(l) => l,
+        Err(_) if port.is_none() => TcpListener::bind(("127.0.0.1", 0)).await?,
+        Err(e) => return Err(e).context("cannot use the port"),
+    };
+    let port = listener.local_addr()?.port();
+    let token = Secret::generate().public().to_string();
+    let temp = p.path(false)?.join("portal");
+    let _ = std::fs::remove_dir_all(&temp);
+    std::fs::create_dir_all(&temp)?;
+    let app = Arc::new(App {
+        node: node.clone(),
+        ep,
+        token: token.clone(),
+        port,
+        remote,
+        work: temp.clone(),
+        sign: Default::default(),
+    });
+    if let Some((host, _)) = &app.remote {
+        println!("The portal listens on http://127.0.0.1:{port} for https://{host}.");
+        println!("Send the tunnel to this address. Only requests with a good Access login get an answer.");
+    } else {
+        let url = format!("http://127.0.0.1:{port}/#token={token}");
+        println!("The portal is at {url}");
+        println!("Keep this window open. Push Ctrl+C to stop the portal.");
+        if open {
+            open_browser(&url);
+        }
+    }
+    let server = axum::serve(listener, router(app.clone()));
+    let result = tokio::select! {
+        r = server.into_future() => r.map_err(anyhow::Error::from),
+        r = work.run() => r,
+        _ = tokio::signal::ctrl_c() => Ok(()),
+    };
+    app.ep.close().await;
+    node.close().await;
+    let _ = std::fs::remove_dir_all(&temp);
+    result
+}
+
+fn open_browser(url: &str) {
+    let mut c = if cfg!(windows) {
+        let mut c = std::process::Command::new("rundll32");
+        c.args(["url.dll,FileProtocolHandler", url]);
+        c
+    } else if cfg!(target_os = "macos") {
+        let mut c = std::process::Command::new("open");
+        c.arg(url);
+        c
+    } else {
+        let mut c = std::process::Command::new("xdg-open");
+        c.arg(url);
+        c
+    };
+    if c.spawn().is_err() {
+        println!("Open the address in your browser.");
+    }
+}
+
+fn router(app: Shared) -> Router {
+    let api = Router::new()
+        .route("/state", get(state))
+        .route("/machines", get(machines))
+        .route("/machines/confirm", post(confirm))
+        .route("/machines/rename", post(rename))
+        .route("/machines/tags", post(tags))
+        .route("/machines/remove", post(remove))
+        .route("/invite", post(invite))
+        .route("/invites/close", post(close_invites))
+        .route("/trust", get(trust))
+        .route("/exec", post(exec))
+        .route("/files/list", get(list))
+        .route("/files/read", get(read))
+        .route("/files/write", put(write).layer(DefaultBodyLimit::disable()))
+        .route("/files/mkdir", post(mkdir))
+        .route("/files/remove", post(remove_file))
+        .route("/files/rename", post(rename_file))
+        .route("/files/copy", post(copy))
+        .route("/term", get(term))
+        .route("/releases", get(releases))
+        .route("/releases/approve", post(approve))
+        .route_layer(middleware::from_fn_with_state(app.clone(), need_token));
+    Router::new()
+        .nest("/api", api)
+        .fallback(page)
+        // A layer, not a route layer, so the pages need the login too.
+        .layer(middleware::from_fn_with_state(app.clone(), need_login))
+        .layer(middleware::from_fn_with_state(app.clone(), check_origin))
+        .with_state(app)
+}
+
+// ---- protection ----
+
+async fn check_origin(State(app): State<Shared>, req: Request, next: Next) -> Response {
+    let good = |v: Option<&HeaderValue>, prefix: &str| {
+        v.and_then(|v| v.to_str().ok()).is_none_or(|v| match &app.remote {
+            Some((host, _)) => {
+                let scheme = if prefix.is_empty() { "" } else { "https://" };
+                v.eq_ignore_ascii_case(&format!("{scheme}{host}"))
+            }
+            None => [
+                format!("{prefix}127.0.0.1:{}", app.port),
+                format!("{prefix}localhost:{}", app.port),
+            ]
+            .iter()
+            .any(|g| g == v),
+        })
+    };
+    let h = req.headers();
+    // A request without `Host` is not from a browser. HTTP/1.1 always has it.
+    if h.get(header::HOST).is_none() || !good(h.get(header::HOST), "") {
+        return Fail(StatusCode::FORBIDDEN, "wrong host".into()).into_response();
+    }
+    if !good(h.get(header::ORIGIN), "http://") {
+        return Fail(StatusCode::FORBIDDEN, "wrong origin".into()).into_response();
+    }
+    let mut r = next.run(req).await;
+    let h = r.headers_mut();
+    h.insert("x-content-type-options", HeaderValue::from_static("nosniff"));
+    h.insert("x-frame-options", HeaderValue::from_static("DENY"));
+    h.insert("referrer-policy", HeaderValue::from_static("no-referrer"));
+    r
+}
+
+/// In remote mode, all paths need the Access login, also the pages.
+async fn need_login(State(app): State<Shared>, req: Request, next: Next) -> Response {
+    let Some((_, access)) = &app.remote else {
+        return next.run(req).await;
+    };
+    let h = req.headers();
+    let token = h
+        .get("cf-access-jwt-assertion")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned)
+        .or_else(|| {
+            h.get_all(header::COOKIE)
+                .iter()
+                .filter_map(|v| v.to_str().ok())
+                .flat_map(|v| v.split(';'))
+                .find_map(|c| c.trim().strip_prefix("CF_Authorization=").map(str::to_owned))
+        });
+    let Some(token) = token else {
+        return Fail(StatusCode::UNAUTHORIZED, "sign in through Cloudflare Access".into())
+            .into_response();
+    };
+    match access.check(&token, now_ms() / 1000).await {
+        Ok(who) => {
+            tracing::debug!("{who}: {} {}", req.method(), req.uri().path());
+            next.run(req).await
+        }
+        Err(e) => Fail(StatusCode::UNAUTHORIZED, format!("{e:#}")).into_response(),
+    }
+}
+
+async fn need_token(State(app): State<Shared>, req: Request, next: Next) -> Response {
+    if app.remote.is_some() {
+        // `need_login` checked the request.
+        return next.run(req).await;
+    }
+    let from_header = req
+        .headers()
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "));
+    let from_query = req.uri().query().and_then(|q| {
+        q.split('&')
+            .find_map(|pair| pair.strip_prefix("token="))
+    });
+    let given = from_header.or(from_query).unwrap_or("");
+    if !same(given.as_bytes(), app.token.as_bytes()) {
+        return Fail(StatusCode::UNAUTHORIZED, "open the portal again with `mush ui`".into())
+            .into_response();
+    }
+    next.run(req).await
+}
+
+/// Compares in constant time.
+fn same(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0, |d, (x, y)| d | (x ^ y)) == 0
+}
+
+async fn page(State(app): State<Shared>, req: Request) -> Response {
+    let path = req.uri().path().trim_start_matches('/');
+    let (file, cache) = match PAGES.get_file(path) {
+        Some(f) if !path.is_empty() => (f, path.starts_with("assets/")),
+        _ => match PAGES.get_file("index.html") {
+            Some(f) => (f, false),
+            None => return StatusCode::NOT_FOUND.into_response(),
+        },
+    };
+    let kind = match file.path().extension().and_then(|e| e.to_str()) {
+        Some("html") => "text/html; charset=utf-8",
+        Some("js") => "text/javascript; charset=utf-8",
+        Some("css") => "text/css; charset=utf-8",
+        Some("svg") => "image/svg+xml",
+        Some("png") => "image/png",
+        Some("ico") => "image/x-icon",
+        Some("woff2") => "font/woff2",
+        Some("json") => "application/json",
+        _ => "application/octet-stream",
+    };
+    let mut r = Response::new(Body::from(file.contents()));
+    let h = r.headers_mut();
+    h.insert(header::CONTENT_TYPE, HeaderValue::from_static(kind));
+    h.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static(if cache {
+            "public, max-age=31536000, immutable"
+        } else {
+            "no-store"
+        }),
+    );
+    let sockets = match &app.remote {
+        Some((host, _)) => format!("wss://{host}"),
+        None => "ws://127.0.0.1:* ws://localhost:*".into(),
+    };
+    if let Ok(v) = HeaderValue::from_str(&format!(
+        "default-src 'self'; connect-src 'self' {sockets}; style-src 'self' 'unsafe-inline'; \
+         img-src 'self' data:; frame-ancestors 'none'"
+    )) {
+        h.insert(header::CONTENT_SECURITY_POLICY, v);
+    }
+    r
+}
+
+// ---- the mesh ----
+
+fn cap_names(c: Caps) -> Vec<&'static str> {
+    [
+        (Caps::VIEW, "view"),
+        (Caps::USER, "user"),
+        (Caps::ROOT, "root"),
+        (Caps::MANAGE, "manage"),
+    ]
+    .into_iter()
+    .filter(|(x, _)| c.has(*x))
+    .map(|(_, n)| n)
+    .collect()
+}
+
+async fn state(State(app): State<Shared>) -> Json<Value> {
+    let r = app.node.roster();
+    let me = app.node.key();
+    let name = r.controllers.get(&me).map(|c| c.name.clone());
+    Json(json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "mesh": { "name": r.name, "id": r.mesh.to_string() },
+        "me": { "key": me.to_string(), "name": name, "caps": cap_names(r.caps(&me)) },
+    }))
+}
+
+fn need(app: &App, caps: Caps) -> Answer<()> {
+    owner::need(&app.node, caps).map_err(|e| Fail(StatusCode::FORBIDDEN, format!("{e:#}")))
+}
+
+#[derive(Serialize)]
+struct MachineView {
+    key: String,
+    short: String,
+    name: String,
+    tags: Vec<String>,
+    state: &'static str,
+    code: String,
+    reachable: bool,
+    path: Option<&'static str>,
+    heard: Option<u64>,
+    os: Option<String>,
+    version: Option<String>,
+}
+
+async fn machines(State(app): State<Shared>) -> Answer<Json<Vec<MachineView>>> {
+    need(&app, Caps::VIEW)?;
+    let r = app.node.roster();
+    let keys: Vec<Key> = r
+        .machines
+        .iter()
+        .filter(|(k, m)| m.state != MachineState::Removed && r.is_machine(k))
+        .map(|(k, _)| *k)
+        .collect();
+    let limit = Arc::new(Semaphore::new(AT_ONCE));
+    let mut dials = JoinSet::new();
+    for k in keys.iter().copied() {
+        let (node, limit) = (app.node.clone(), limit.clone());
+        dials.spawn(async move {
+            let _place = limit.acquire().await;
+            let path = match timeout(Duration::from_secs(6), node.connect(&k)).await {
+                Ok(Ok(conn)) => Some(if mush_net::session::is_direct(&conn) {
+                    "direct"
+                } else {
+                    "relay"
+                }),
+                _ => None,
+            };
+            (k, path)
+        });
+    }
+    let mut paths = HashMap::new();
+    while let Some(Ok((k, p))) = dials.join_next().await {
+        paths.insert(k, p);
+    }
+    // The dials can bring news.
+    let r = app.node.roster();
+    let heard = app.node.heard();
+    let mut out: Vec<MachineView> = keys
+        .iter()
+        .filter_map(|k| {
+            let m = r.machines.get(k)?;
+            let h = heard.get(k);
+            let path = paths.get(k).copied().flatten();
+            Some(MachineView {
+                key: k.to_string(),
+                short: k.short(),
+                name: m.name.clone(),
+                tags: m.tags.clone(),
+                state: match m.state {
+                    MachineState::New => "new",
+                    MachineState::Confirmed => "ok",
+                    MachineState::Hold => "hold",
+                    MachineState::Removed => return None,
+                },
+                code: owner::machine_code(k),
+                reachable: path.is_some(),
+                path,
+                heard: h.map(|h| h.at),
+                os: h.map(|h| h.presence.os.clone()),
+                version: h.map(|h| h.presence.version.clone()),
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(Json(out))
+}
+
+/// Signs, and sends the change to the mesh.
+async fn sign(app: &App, kinds: Vec<Kind>) -> Answer<()> {
+    let _one = app.sign.lock().await;
+    for k in kinds {
+        app.node.sign(k)?;
+    }
+    app.node.share().await;
+    Ok(())
+}
+
+#[derive(Deserialize)]
+struct Keys {
+    keys: Vec<String>,
+}
+
+async fn confirm(State(app): State<Shared>, Json(b): Json<Keys>) -> Answer<Json<Value>> {
+    need(&app, Caps::MANAGE)?;
+    let keys: Vec<Key> = b.keys.iter().map(|k| key(k)).collect::<Answer<_>>()?;
+    if keys.is_empty() {
+        return Err(bad("select a machine"));
+    }
+    let n = keys.len();
+    sign(
+        &app,
+        keys.chunks(200)
+            .map(|p| Kind::MachineConfirm { keys: p.to_vec() })
+            .collect(),
+    )
+    .await?;
+    Ok(Json(json!({ "confirmed": n })))
+}
+
+#[derive(Deserialize)]
+struct Rename {
+    key: String,
+    name: String,
+}
+
+async fn rename(State(app): State<Shared>, Json(b): Json<Rename>) -> Answer<Json<Value>> {
+    need(&app, Caps::MANAGE)?;
+    let k = key(&b.key)?;
+    if !mush_core::statement::good_name(&b.name) {
+        return Err(bad("use 1 to 63 letters, digits and -"));
+    }
+    let r = app.node.roster();
+    if r.machines
+        .iter()
+        .any(|(o, m)| *o != k && m.name == b.name && m.state != MachineState::Removed)
+    {
+        return Err(bad(format!("a different machine has the name \"{}\"", b.name)));
+    }
+    sign(
+        &app,
+        vec![Kind::MachineLabel {
+            key: k,
+            name: Some(b.name),
+            tags: None,
+        }],
+    )
+    .await?;
+    Ok(Json(json!({})))
+}
+
+#[derive(Deserialize)]
+struct Tags {
+    key: String,
+    tags: Vec<String>,
+}
+
+async fn tags(State(app): State<Shared>, Json(b): Json<Tags>) -> Answer<Json<Value>> {
+    need(&app, Caps::MANAGE)?;
+    let k = key(&b.key)?;
+    if let Some(t) = b.tags.iter().find(|t| !mush_core::statement::good_name(t)) {
+        return Err(bad(format!("\"{t}\" is not a good tag: use letters, digits and -")));
+    }
+    sign(
+        &app,
+        vec![Kind::MachineLabel {
+            key: k,
+            name: None,
+            tags: Some(b.tags),
+        }],
+    )
+    .await?;
+    Ok(Json(json!({})))
+}
+
+#[derive(Deserialize)]
+struct OneKey {
+    key: String,
+}
+
+async fn remove(State(app): State<Shared>, Json(b): Json<OneKey>) -> Answer<Json<Value>> {
+    need(&app, Caps::MANAGE)?;
+    let k = key(&b.key)?;
+    if !app.node.roster().machines.contains_key(&k) {
+        return Err(bad("no machine has this key"));
+    }
+    {
+        let _one = app.sign.lock().await;
+        // A thief can have an open invite on the disk.
+        owner::close(&app.node, |i| i.joined.contains(&k))?;
+        app.node.sign(Kind::MachineRemove { key: k })?;
+        app.node.share().await;
+    }
+    // The removed machine knows the meeting key. A new key keeps it out of the meeting place.
+    let warning = match owner::next_meeting_key(&app.node, false, true).await {
+        Ok(()) => {
+            app.node.share().await;
+            None
+        }
+        Err(e) => Some(format!("the meeting key did not change: {e:#}")),
+    };
+    Ok(Json(json!({ "warning": warning })))
+}
+
+#[derive(Deserialize)]
+struct NewInvite {
+    #[serde(default = "one")]
+    uses: u32,
+    #[serde(default = "one")]
+    hours: u32,
+    #[serde(default)]
+    tags: Vec<String>,
+}
+
+fn one() -> u32 {
+    1
+}
+
+async fn invite(State(app): State<Shared>, Json(b): Json<NewInvite>) -> Answer<Json<Value>> {
+    need(&app, Caps::MANAGE)?;
+    if b.uses == 0 || b.uses > 1000 || b.hours == 0 || b.hours > 24 * 30 {
+        return Err(bad("use 1 to 1000 machines and 1 to 720 hours"));
+    }
+    let secret = Secret::generate();
+    let not_after = now_ms() + u64::from(b.hours) * 3_600_000;
+    sign(
+        &app,
+        vec![Kind::InviteOpen {
+            key: secret.public(),
+            uses: b.uses,
+            not_after,
+            tags: b.tags,
+        }],
+    )
+    .await?;
+    let r = app.node.roster();
+    // This device runs while the portal is open, so it can accept the machine too.
+    let mut members = vec![app.node.key()];
+    members.extend(
+        app.node
+            .connected()
+            .into_iter()
+            .filter(|k| r.is_machine(k))
+            .take(2),
+    );
+    let text = InviteToken {
+        mesh: r.mesh,
+        seed: *secret.seed(),
+        members,
+    }
+    .text();
+    let site = update::SCRIPTS;
+    Ok(Json(json!({
+        "invite": text,
+        "linux": format!("curl -fsSL {site}/install.sh | sh -s -- {text}"),
+        "windows": format!("& ([scriptblock]::Create((irm {site}/install.ps1))) {text}"),
+        "expires": not_after,
+    })))
+}
+
+async fn close_invites(State(app): State<Shared>) -> Answer<Json<Value>> {
+    need(&app, Caps::MANAGE)?;
+    let n = {
+        let _one = app.sign.lock().await;
+        let n = owner::close(&app.node, |_| true)?;
+        app.node.share().await;
+        n
+    };
+    Ok(Json(json!({ "closed": n })))
+}
+
+async fn trust(State(app): State<Shared>) -> Answer<Json<Value>> {
+    need(&app, Caps::VIEW)?;
+    let r = app.node.roster();
+    let me = app.node.key();
+    let controllers: Vec<Value> = r
+        .controllers
+        .iter()
+        .map(|(k, c)| {
+            json!({
+                "key": k.to_string(), "name": c.name, "caps": cap_names(c.caps),
+                "removed": c.removed, "me": *k == me,
+            })
+        })
+        .collect();
+    let invites: Vec<Value> = r
+        .invites
+        .iter()
+        .map(|(k, i)| {
+            json!({
+                "key": k.to_string(), "uses": i.uses, "used": i.joined.len(),
+                "expires": i.not_after, "tags": i.tags, "closed": i.closed,
+            })
+        })
+        .collect();
+    Ok(Json(json!({
+        "root": r.root.to_string(),
+        "controllers": controllers,
+        "invites": invites,
+    })))
+}
+
+// ---- sessions ----
+
+#[derive(Deserialize, Default, Clone)]
+struct WhoJson {
+    #[serde(default)]
+    root: bool,
+    #[serde(default)]
+    user: Option<String>,
+}
+
+impl WhoJson {
+    fn who(&self) -> Who {
+        match &self.user {
+            Some(u) if !u.is_empty() => Who::Named(u.clone()),
+            _ if self.root => Who::Root,
+            _ => Who::Default,
+        }
+    }
+}
+
+/// A session, and the connection that it uses. The connection must stay open.
+struct Open {
+    _link: Link,
+    session: Session,
+}
+
+/// Opens a session. If the machine does not know this device yet, it syncs and tries again.
+async fn open(app: &App, k: Key, op: &Op) -> Result<Open> {
+    let mut last = anyhow!("no answer");
+    for attempt in 0..2 {
+        let d = Dialer::from_node(&app.node, app.ep.clone());
+        let link = match d.connect(&k).await {
+            Ok(l) => l,
+            Err(e) => return Err(e),
+        };
+        let start = async {
+            let (rx, tx) = link.stream().await?;
+            Session::open(Box::new(rx), Box::new(tx), d.secret(), d.roster().mesh, &k, op).await
+        };
+        match timeout(Duration::from_secs(30), start).await {
+            Ok(Ok(session)) => {
+                return Ok(Open {
+                    _link: link,
+                    session,
+                });
+            }
+            Ok(Err(e)) if link.refused() && attempt == 0 => {
+                last = e;
+                let _ = app.node.connect(&k).await;
+            }
+            Ok(Err(e)) if link.refused() => {
+                return Err(e.context("the machine does not accept this device"));
+            }
+            Ok(Err(e)) => return Err(e),
+            Err(_) => bail!("the machine does not start the session"),
+        }
+    }
+    Err(last)
+}
+
+fn is_windows(app: &App, k: &Key) -> bool {
+    app.node
+        .heard()
+        .get(k)
+        .is_some_and(|h| h.presence.os.starts_with("windows"))
+}
+
+#[derive(Deserialize)]
+struct ExecBody {
+    keys: Vec<String>,
+    command: String,
+    #[serde(default)]
+    who: WhoJson,
+    timeout: Option<u64>,
+}
+
+async fn exec(State(app): State<Shared>, Json(b): Json<ExecBody>) -> Answer<Json<Vec<Value>>> {
+    let keys: Vec<Key> = b.keys.iter().map(|k| key(k)).collect::<Answer<_>>()?;
+    if keys.is_empty() || b.command.trim().is_empty() {
+        return Err(bad("select a machine and write a command"));
+    }
+    let wait = Duration::from_secs(b.timeout.unwrap_or(60).clamp(1, 600));
+    let who = b.who.who();
+    let limit = Arc::new(Semaphore::new(AT_ONCE));
+    let mut tasks = JoinSet::new();
+    for k in keys {
+        let command = if is_windows(&app, &k) {
+            vec!["cmd".into(), "/c".into(), b.command.clone()]
+        } else {
+            vec!["sh".into(), "-c".into(), b.command.clone()]
+        };
+        let op = Op {
+            who: who.clone(),
+            what: What::Run {
+                command,
+                dir: None,
+                window: None,
+                term: None,
+            },
+        };
+        let (app, limit) = (app.clone(), limit.clone());
+        tasks.spawn(async move {
+            let _place = limit.acquire().await;
+            let started = Instant::now();
+            let work = async {
+                let o = open(&app, k, &op).await?;
+                o.session.collect().await
+            };
+            let result = timeout(wait, work)
+                .await
+                .unwrap_or_else(|_| Err(anyhow!("no end after {} s", wait.as_secs())));
+            let ms = started.elapsed().as_millis() as u64;
+            match result {
+                Ok((code, out, err)) => json!({
+                    "key": k.to_string(), "code": code, "ms": ms, "error": null,
+                    "stdout": String::from_utf8_lossy(&out), "stderr": String::from_utf8_lossy(&err),
+                }),
+                Err(e) => json!({
+                    "key": k.to_string(), "code": null, "ms": ms, "error": format!("{e:#}"),
+                    "stdout": "", "stderr": "",
+                }),
+            }
+        });
+    }
+    let mut out = vec![];
+    while let Some(r) = tasks.join_next().await {
+        out.push(r.map_err(|e| anyhow!(e))?);
+    }
+    Ok(Json(out))
+}
+
+async fn open_worker(app: &App, k: Key, who: &WhoJson) -> Result<(Worker, Link)> {
+    let o = open(app, k, &worker(who.who())).await?;
+    Ok((Worker::from(o.session), o._link))
+}
+
+#[derive(Deserialize)]
+struct PathQuery {
+    key: String,
+    path: String,
+    who: Option<String>,
+}
+
+impl PathQuery {
+    fn who(&self) -> Answer<WhoJson> {
+        match &self.who {
+            Some(w) if !w.is_empty() => {
+                serde_json::from_str(w).map_err(|_| bad("`who` is not correct JSON"))
+            }
+            _ => Ok(WhoJson::default()),
+        }
+    }
+}
+
+fn kind_name(t: Type) -> &'static str {
+    match t {
+        Type::File => "file",
+        Type::Folder => "folder",
+        Type::Link => "link",
+        Type::Other => "other",
+    }
+}
+
+async fn list(State(app): State<Shared>, Query(q): Query<PathQuery>) -> Answer<Json<Value>> {
+    let (k, who) = (key(&q.key)?, q.who()?);
+    let (mut w, mut _link) = open_worker(&app, k, &who).await?;
+    let full = match w.expand(&q.path).await {
+        Ok(p) => p,
+        Err(_) => {
+            // A worker of mush 0.1.0 does not know `Expand`, and it stops.
+            (w, _link) = open_worker(&app, k, &who).await?;
+            q.path.clone()
+        }
+    };
+    let mut entries = w.list(&full).await?;
+    entries.sort_by(|a, b| {
+        (a.kind != Type::Folder, a.name.to_lowercase()).cmp(&(b.kind != Type::Folder, b.name.to_lowercase()))
+    });
+    let entries: Vec<Value> = entries
+        .iter()
+        .map(|e| {
+            json!({
+                "name": e.name, "kind": kind_name(e.kind), "size": e.size,
+                "changed": e.changed * 1000,
+            })
+        })
+        .collect();
+    Ok(Json(json!({ "path": full, "entries": entries })))
+}
+
+/// A new empty folder for one copy. It goes away with the value.
+struct Temp(PathBuf);
+
+impl Temp {
+    fn new(app: &App) -> Result<Temp> {
+        let p = app.work.join(Secret::generate().public().short());
+        std::fs::create_dir_all(&p)?;
+        Ok(Temp(p))
+    }
+}
+
+impl Drop for Temp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn last_name(path: &str) -> &str {
+    path.trim_end_matches(['/', '\\'])
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(path)
+}
+
+/// A file name that is safe on this computer.
+fn safe_name(name: &str) -> Answer<&str> {
+    if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\', ':', '\0']) {
+        return Err(bad(format!("\"{name}\" is not a file name")));
+    }
+    Ok(name)
+}
+
+async fn read(State(app): State<Shared>, Query(q): Query<PathQuery>) -> Answer<Response> {
+    let (mut w, _link) = open_worker(&app, key(&q.key)?, &q.who()?).await?;
+    let name = safe_name(last_name(&q.path))?.to_owned();
+    let temp = Temp::new(&app)?;
+    let file = w.download(&q.path, &temp.0, |_, _| {}).await?;
+    let f = tokio::fs::File::open(&file)
+        .await
+        .context("cannot read the copy")?;
+    let size = f.metadata().await.context("cannot read the copy")?.len();
+    // The stream keeps the temporary folder until the page has all the bytes.
+    let stream = tokio_util::io::ReaderStream::new(f).map(move |piece| {
+        let _keep = &temp;
+        piece
+    });
+    let mut r = Response::new(Body::from_stream(stream));
+    let h = r.headers_mut();
+    h.insert(header::CONTENT_LENGTH, HeaderValue::from(size));
+    h.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/octet-stream"),
+    );
+    let ascii: String = name
+        .chars()
+        .map(|c| if c.is_ascii_graphic() && c != '"' { c } else { '_' })
+        .collect();
+    if let Ok(v) = HeaderValue::from_str(&format!("attachment; filename=\"{ascii}\"")) {
+        h.insert(header::CONTENT_DISPOSITION, v);
+    }
+    Ok(r)
+}
+
+fn parent(path: &str) -> &str {
+    let t = path.trim_end_matches(['/', '\\']);
+    match t.rfind(['/', '\\']) {
+        Some(0) => &t[..1],
+        Some(i) => &t[..i],
+        None => ".",
+    }
+}
+
+async fn write(
+    State(app): State<Shared>,
+    Query(q): Query<PathQuery>,
+    body: Body,
+) -> Answer<Json<Value>> {
+    let k = key(&q.key)?;
+    let name = safe_name(last_name(&q.path))?.to_owned();
+    let temp = Temp::new(&app)?;
+    let local = temp.0.join(&name);
+    let mut f = tokio::fs::File::create(&local)
+        .await
+        .context("cannot save the upload")?;
+    let mut pieces = body.into_data_stream();
+    while let Some(piece) = pieces.next().await {
+        let piece = piece.map_err(|e| bad(format!("the upload stopped: {e}")))?;
+        f.write_all(&piece).await.context("cannot save the upload")?;
+    }
+    f.flush().await.context("cannot save the upload")?;
+    drop(f);
+    let (mut w, _link) = open_worker(&app, k, &q.who()?).await?;
+    let wrote = w.upload(&local, parent(&q.path), |_, _| {}).await?;
+    Ok(Json(json!({ "path": wrote })))
+}
+
+#[derive(Deserialize)]
+struct FileBody {
+    key: String,
+    #[serde(default)]
+    path: String,
+    #[serde(default)]
+    all: bool,
+    #[serde(default)]
+    from: String,
+    #[serde(default)]
+    to: String,
+    #[serde(default)]
+    who: WhoJson,
+}
+
+async fn mkdir(State(app): State<Shared>, Json(b): Json<FileBody>) -> Answer<Json<Value>> {
+    let (mut w, _link) = open_worker(&app, key(&b.key)?, &b.who).await?;
+    w.make_dir(&b.path).await?;
+    Ok(Json(json!({})))
+}
+
+async fn remove_file(State(app): State<Shared>, Json(b): Json<FileBody>) -> Answer<Json<Value>> {
+    let (mut w, _link) = open_worker(&app, key(&b.key)?, &b.who).await?;
+    w.remove(&b.path, b.all).await?;
+    Ok(Json(json!({})))
+}
+
+async fn rename_file(State(app): State<Shared>, Json(b): Json<FileBody>) -> Answer<Json<Value>> {
+    let (mut w, _link) = open_worker(&app, key(&b.key)?, &b.who).await?;
+    w.rename(&b.from, &b.to).await?;
+    Ok(Json(json!({})))
+}
+
+#[derive(Deserialize)]
+struct Side {
+    key: String,
+    path: String,
+}
+
+#[derive(Deserialize)]
+struct CopyBody {
+    from: Side,
+    to: Side,
+    #[serde(default)]
+    who: WhoJson,
+}
+
+/// Copies through this computer. A direct copy between the two machines is for later.
+async fn copy(State(app): State<Shared>, Json(b): Json<CopyBody>) -> Answer<Json<Value>> {
+    let (from, to) = (key(&b.from.key)?, key(&b.to.key)?);
+    let temp = Temp::new(&app)?;
+    let file = {
+        let (mut w, _link) = open_worker(&app, from, &b.who).await?;
+        if w.stat(&b.from.path).await?.kind != Type::File {
+            return Err(bad("the portal copies one file at a time"));
+        }
+        w.download(&b.from.path, &temp.0, |_, _| {}).await?
+    };
+    let (mut w, _link) = open_worker(&app, to, &b.who).await?;
+    let wrote = w.upload(&file, &b.to.path, |_, _| {}).await?;
+    Ok(Json(json!({ "path": wrote })))
+}
+
+#[derive(Deserialize)]
+struct TermQuery {
+    key: String,
+    cols: Option<u16>,
+    rows: Option<u16>,
+    #[serde(default)]
+    root: bool,
+    user: Option<String>,
+}
+
+async fn term(
+    State(app): State<Shared>,
+    Query(q): Query<TermQuery>,
+    ws: WebSocketUpgrade,
+) -> Answer<Response> {
+    let k = key(&q.key)?;
+    let who = WhoJson {
+        root: q.root,
+        user: q.user.clone(),
+    };
+    let window = (q.cols.unwrap_or(80).max(10), q.rows.unwrap_or(24).max(4));
+    let op = Op {
+        who: who.who(),
+        what: What::Run {
+            command: vec![],
+            dir: None,
+            window: Some(window),
+            term: Some("xterm-256color".into()),
+        },
+    };
+    Ok(ws.on_upgrade(move |socket| async move {
+        if let Err(e) = terminal(&app, k, &op, socket).await {
+            tracing::debug!("terminal: {e:#}");
+        }
+    }))
+}
+
+#[derive(Deserialize)]
+struct Resize {
+    cols: u16,
+    rows: u16,
+}
+
+async fn terminal(app: &App, k: Key, op: &Op, mut ws: WebSocket) -> Result<()> {
+    let end = |v: Value| Message::Text(v.to_string().into());
+    let o = match open(app, k, op).await {
+        Ok(o) => o,
+        Err(e) => {
+            let _ = ws.send(end(json!({ "error": format!("{e:#}") }))).await;
+            return Ok(());
+        }
+    };
+    let (mut tx, mut rx) = o.session.into_parts();
+    let result: Result<Option<i32>> = async {
+        loop {
+            tokio::select! {
+                m = ws.recv() => match m {
+                    Some(Ok(Message::Binary(b))) => tx.send(&Up::Input(b.to_vec())).await?,
+                    Some(Ok(Message::Text(t))) => {
+                        if let Ok(r) = serde_json::from_str::<Resize>(&t) {
+                            tx.send(&Up::Window(r.cols, r.rows)).await?;
+                        }
+                    }
+                    Some(Ok(_)) => {}
+                    // The page closed: stop the session.
+                    _ => return Ok(None),
+                },
+                d = rx.receive::<Down>() => match d? {
+                    Down::Output(b) | Down::Errors(b) => {
+                        ws.send(Message::Binary(b.into())).await?;
+                    }
+                    Down::Exit(code) => return Ok(Some(code)),
+                    Down::Failed(why) => bail!("{why}"),
+                    Down::Started | Down::Alive => {}
+                },
+            }
+        }
+    }
+    .await;
+    match result {
+        Ok(Some(code)) => {
+            let _ = tx.send(&Up::Bye).await;
+            let _ = ws.send(end(json!({ "exit": code }))).await;
+        }
+        Ok(None) => {}
+        Err(e) => {
+            let _ = ws.send(end(json!({ "error": format!("{e:#}") }))).await;
+        }
+    }
+    let _ = ws.send(Message::Close(None)).await;
+    Ok(())
+}
+
+// ---- releases ----
+
+async fn releases(State(app): State<Shared>) -> Answer<Json<Value>> {
+    need(&app, Caps::VIEW)?;
+    let r = app.node.roster();
+    let approved = release::newest(&r.releases, "0.0.0").map(|(v, _)| v.clone());
+    let heard = app.node.heard();
+    let machines: Vec<Value> = r
+        .machines
+        .iter()
+        .filter(|(_, m)| m.state != MachineState::Removed)
+        .map(|(k, m)| {
+            json!({
+                "key": k.to_string(), "name": m.name,
+                "version": heard.get(k).map(|h| h.presence.version.clone()),
+            })
+        })
+        .collect();
+    Ok(Json(json!({ "approved": approved, "machines": machines })))
+}
+
+#[derive(Deserialize)]
+struct Approve {
+    version: Option<String>,
+}
+
+async fn approve(State(app): State<Shared>, Json(b): Json<Approve>) -> Answer<Json<Value>> {
+    need(&app, Caps::MANAGE)?;
+    let (version, hash) = update::check_release(&app.node, b.version).await?;
+    let r = app.node.roster();
+    if !r.releases.iter().any(|(v, h)| *v == version && *h == hash) {
+        sign(
+            &app,
+            vec![Kind::ReleaseApprove {
+                version: version.clone(),
+                hash,
+            }],
+        )
+        .await?;
+    }
+    Ok(Json(json!({ "version": version })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_parent_of_a_path() {
+        assert_eq!(parent("/a/b/c.txt"), "/a/b");
+        assert_eq!(parent("/c.txt"), "/");
+        assert_eq!(parent(r"C:\x\y.txt"), r"C:\x");
+        assert_eq!(parent("~/y.txt"), "~");
+        assert_eq!(parent("y.txt"), ".");
+    }
+
+    #[test]
+    fn a_name_cannot_go_up() {
+        assert!(safe_name("..").is_err());
+        assert!(safe_name("a/b").is_err());
+        assert!(safe_name("C:x").is_err());
+        assert_eq!(safe_name("a.txt").ok(), Some("a.txt"));
+        assert_eq!(last_name("/x/y/z.bin"), "z.bin");
+        assert_eq!(last_name(r"C:\x\z.bin"), "z.bin");
+    }
+
+    #[test]
+    fn same_compares_all() {
+        assert!(same(b"abc", b"abc"));
+        assert!(!same(b"abc", b"abd"));
+        assert!(!same(b"abc", b"ab"));
+    }
+}

@@ -1,0 +1,23 @@
+[package]
+name = "browser"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+iroh = { version = "1.7.0", default-features = false, features = ["tls-ring"] }
+wasm-bindgen = "0.2"
+getrandom = { version = "0.4", features = ["wasm_js"] }
+getrandom03 = { package = "getrandom", version = "0.3", features = ["wasm_js"] }
+js-sys = "0.3"
+wasm-bindgen-futures = "0.4"
+
+[profile.release]
+debug = 0
+opt-level = "s"
+lto = true

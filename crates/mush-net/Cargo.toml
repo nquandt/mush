@@ -1,0 +1,24 @@
+[package]
+name = "mush-net"
+description = "The network part of mush: endpoint, join, sync, presence and the meeting record."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow = "1"
+base64 = "0.22"
+chacha20poly1305 = "0.11"
+iroh = "1.7.0"
+iroh-mdns-address-lookup = "0.6.1"
+mush-core = { path = "../mush-core" }
+pkarr = "9"
+postcard = { version = "1", features = ["use-std"] }
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time", "io-util"] }
+tracing = "0.1"
+
+[dev-dependencies]
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
