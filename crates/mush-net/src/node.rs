@@ -1,6 +1,6 @@
 //! One device in the mesh: a machine, or a control device.
 use crate::{
-    JOIN, OP, SYNC,
+    FWD, JOIN, OP, SYNC,
     dir::Dir,
     meeting::{MAX_IDS, Meeting},
     now_ms,
@@ -145,6 +145,8 @@ struct State {
     sessions: HashMap<usize, (Key, Connection)>,
     /// What to do with a session. `None` accepts no sessions.
     handler: Option<Handler>,
+    /// The connections of `mush/fwd/1` that this device dialed.
+    forward: HashMap<Key, Connection>,
 }
 
 struct Inner {
@@ -204,8 +206,9 @@ impl Node {
             wait: HashMap::new(),
             sessions: HashMap::new(),
             handler: None,
+            forward: HashMap::new(),
         };
-        let ep = net.bind_with(&me, &[JOIN, SYNC, OP], search).await?;
+        let ep = net.bind_with(&me, &[JOIN, SYNC, OP, FWD], search).await?;
         Ok(Node(Arc::new(Inner {
             ep,
             me,
@@ -495,6 +498,19 @@ impl Node {
         Ok(conn)
     }
 
+    /// A connection of `mush/fwd/1` to a machine. It uses the open one if there is one.
+    pub async fn connect_forward(&self, key: &Key) -> Result<Connection> {
+        let open = self.state().forward.get(key).cloned();
+        if let Some(c) = open.filter(|c| c.close_reason().is_none()) {
+            return Ok(c);
+        }
+        let conn = timeout(DIAL, self.0.ep.connect(self.addr(key)?, FWD))
+            .await
+            .context("no answer")??;
+        self.state().forward.insert(*key, conn.clone());
+        Ok(conn)
+    }
+
     /// Remembers a connection, and answers the requests that arrive on it.
     fn keep(&self, key: Key, conn: Connection) {
         self.state()
@@ -742,6 +758,14 @@ impl Node {
                     if let Err(e) = node.accept_session(&conn).await {
                         debug!("session: {e:#}");
                         conn.close(session::NO_TICKET.into(), b"no rights");
+                    }
+                } else if conn.alpn() == FWD {
+                    // Only machines. The target checks the policy for each port.
+                    let r = node.state().store.roster().clone();
+                    if r.is_machine(&key) && r.is_machine(&node.key()) {
+                        crate::fwd::serve(node, key, conn).await;
+                    } else {
+                        conn.close(NOT_A_MEMBER.into(), b"not a machine");
                     }
                 } else if conn.alpn() == JOIN {
                     let Ok(_place) = node.0.strangers.try_acquire() else {

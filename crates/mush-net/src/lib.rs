@@ -3,6 +3,7 @@
 
 pub mod device;
 pub mod dir;
+pub mod fwd;
 pub mod meeting;
 pub mod node;
 pub mod recover;
@@ -20,6 +21,8 @@ pub const JOIN: &[u8] = b"mush/join/1";
 pub const SYNC: &[u8] = b"mush/sync/1";
 /// Work on a machine. See [`session`].
 pub const OP: &[u8] = b"mush/op/1";
+/// A TCP connection between two machines, by the policy of the mesh. See [`fwd`].
+pub const FWD: &[u8] = b"mush/fwd/1";
 /// Adds a new control device. Only a device that waits for this accepts it.
 pub const DEVICE: &[u8] = b"mush/device/1";
 

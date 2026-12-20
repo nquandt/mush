@@ -1,5 +1,7 @@
 //! `mush`: the CLI of the owner. `mush daemon`, or the name `mushd`: the daemon of a machine.
 mod access;
+mod dns;
+mod names;
 mod control;
 mod install;
 mod owner;
@@ -106,6 +108,12 @@ enum Command {
         #[arg(long)]
         all: bool,
     },
+    /// Sign a setting of the mesh. An empty value removes it.
+    /// `names` = the name ending, for example home.internal.
+    /// `allow.<label>` = `<from> <to> <ports>`, for example `tag:desk nas 22,443`
+    Set { name: String, value: String },
+    /// The names, the local addresses and the open ports of the machines
+    Names,
     /// Give a machine a new name
     Name {
         machine: String,
@@ -532,6 +540,8 @@ async fn other(p: &Place, command: Command) -> Result<()> {
                 Command::Ls => owner::ls(&node).await,
                 Command::Confirm { machines, all } => owner::confirm(&node, &machines, all).await,
                 Command::Name { machine, new } => owner::rename(&node, &machine, new).await,
+                Command::Set { name, value } => owner::set(&node, &name, &value).await,
+                Command::Names => owner::names(&node).await,
                 Command::Release(Release::Approve { version }) => {
                     update::approve(&node, version).await
                 }
@@ -596,6 +606,8 @@ async fn daemon(p: &Place, helper: Option<String>) -> Result<()> {
         r.name,
         node.key()
     );
+    tokio::spawn(names::run(node.clone()));
+    tokio::spawn(dns::run(node.clone()));
     let result = tokio::select! {
         r = node.start().run() => r,
         r = stop_signal() => r,

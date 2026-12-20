@@ -679,3 +679,71 @@ pub async fn recover(
     node.close().await;
     Ok(())
 }
+
+/// `mush set NAME VALUE`: signs a setting of the mesh. An empty value removes it.
+pub async fn set(node: &Node, name: &str, value: &str) -> Result<()> {
+    need(node, Caps::MANAGE)?;
+    use mush_core::policy;
+    if name == policy::NAMES && !value.is_empty() && !policy::good_suffix(value.trim_matches('.')) {
+        bail!("the name ending has two parts or more, such as home.internal or mesh.example.com");
+    }
+    if let Some(label) = name.strip_prefix(policy::ALLOW) {
+        if !mush_core::statement::good_name(label) {
+            bail!("the label of a rule has only a-z, 0-9 and -, for example allow.web");
+        }
+        if !value.is_empty() {
+            policy::Rule::parse(value).map_err(|e| anyhow::anyhow!(e))?;
+        }
+    }
+    node.reach(3).await;
+    node.sign(Kind::Setting {
+        name: name.into(),
+        value: value.into(),
+    })?;
+    if value.is_empty() {
+        println!("Removed {name}.");
+    } else {
+        println!("Set {name} to {value}.");
+    }
+    share(node).await;
+    Ok(())
+}
+
+/// `mush names`: the name, the local address and the allowed ports of each machine.
+pub async fn names(node: &Node) -> Result<()> {
+    use mush_core::policy;
+    node.reach(3).await;
+    let r = node.roster();
+    let suffix = policy::suffix(&r);
+    println!(
+        "Name ending: {}",
+        suffix.as_deref().unwrap_or("none. Set it with `mush set names home.internal`")
+    );
+    let rules = policy::rules(&r);
+    if rules.is_empty() {
+        println!("Rules: none. No machine can open a port on a different machine.");
+    }
+    for (k, v) in r.settings.iter().filter(|(k, v)| k.starts_with(policy::ALLOW) && !v.is_empty()) {
+        let good = if policy::Rule::parse(v).is_ok() { "" } else { "  (wrong, no effect)" };
+        println!("{k}: {v}{good}");
+    }
+    let addresses = policy::local_addresses(&r);
+    println!();
+    println!("{:<30} {:<16} PORTS OPEN TO IT", "NAME", "ADDRESS");
+    for (key, ip) in &addresses {
+        let name = policy::full_name(&r, key).unwrap_or_else(|| r.machines[key].name.clone());
+        let mut ranges: Vec<(u16, u16)> = addresses
+            .keys()
+            .filter_map(|from| policy::reachable(&r, from).remove(key))
+            .flatten()
+            .collect();
+        ranges.sort_unstable();
+        ranges.dedup();
+        let ports: Vec<String> = ranges
+            .iter()
+            .map(|(a, b)| if a == b { a.to_string() } else { format!("{a}-{b}") })
+            .collect();
+        println!("{name:<30} {ip:<16} {}", if ports.is_empty() { "-".into() } else { ports.join(",") });
+    }
+    Ok(())
+}
