@@ -108,6 +108,7 @@ iroh proves that the other side holds a private key. It does not say if that key
 | **Controller key** | One for each owner device: laptop, desktop, phone | The capabilities that the owner gave it |
 | **Invite key** | In an invite. Short life, limited uses. | Add machines to the mesh. Nothing else. |
 | **Machine key** | One for each machine, made on that machine | Identify the machine. **It controls no other machine.** |
+| **Passkey** | In the secure chip of a phone or laptop, synced by Apple, Google or Microsoft | The same as a controller key, for the portal in a browser (section 9) |
 
 The last rule is the most important one. A stolen Raspberry Pi can read the list of machines, but it cannot open a session on one.
 
@@ -544,18 +545,62 @@ What a machine does:
 
 The [design canvas](https://claude.ai/artifact/PJ7WkKGYts3EPYfAUwXV6J) shows the screens. This section gives the architecture.
 
-### 9.1 Where it runs
+### 9.1 Where it runs: in each mushd
 
-| Form | How | When |
-|---|---|---|
-| **Local portal** | `mush ui` starts it on `127.0.0.1` and opens the browser. The controller key stays in the `mush` process. Direct paths work. | First |
-| **Browser portal for a phone** | The same pages on a free static host. The browser runs iroh as WebAssembly and has its own controller key. | Later |
+**Changed on 2026-12-20, after the first test of mush.femur.dev.** Before, only `mush ui` on a control device served the portal, because the portal signed with a controller key in a folder. So the site stopped when that one computer stopped. Now each mushd serves the portal, and the **browser** holds the key, as a passkey. No machine is special, and any machine can be the door.
 
-Neither form has a server. No machine serves a web page to the internet, and no login exists. The controller key is the login.
+| Form | How |
+|---|---|
+| **Portal in each mushd** | Each mushd serves the pages on `127.0.0.1:7120`, or on the LAN if the setting `portal.listen` says so. The owner signs in with a passkey. |
+| **`mush ui`** | The same pages from a control device folder, with no passkey. For the first setup, and for a computer with no browser login. |
 
-The local portal needs protection from other web pages and programs on the laptop. It uses a random token for each start, and it checks the `Host` and `Origin` headers.
+**The trust rule stays the same.** A machine key controls no machine, also when its mushd serves the portal. The mushd that serves the page only forwards commands that the browser signed. Each target machine checks the signature itself.
 
-**Limits of the browser portal.** A browser cannot open a direct path, so all its data uses a relay. The static host can change the page and then use the key, so each owner must use their own host. Its key gets `view` and `user` by default, not `root`. A test in Edge connected in 0.6 s, and the program is a download of 1.0 MB ([spike 5](spikes/05-browser.md)).
+#### How a browser signs in
+
+1. The browser makes a **session key** (Ed25519, WebCrypto, not extractable) for this tab.
+2. One passkey tap signs a **session grant**: the session key, the rights, the mesh ID and an end time of at most 12 hours.
+3. For each command, the session key signs an **order**: the operation, the target machine key, the time and a random number. The mushd that serves the page sends the grant and the order with the operation.
+4. The target machine checks the chain: the passkey is in the roster and not removed, the passkey signed the grant, the grant is current and has the rights, and the session key signed this order for this machine. It refuses an order older than 2 minutes, and it keeps the random numbers of that time to refuse a copy.
+5. **Root needs a new tap.** For `root`, a reboot or a power-off, the passkey signs the order itself. A session key cannot do it.
+
+The page of the portal uses the same grant for `view`. The mushd that serves it checks the grant before it shows the list.
+
+#### Why passkeys and not a passphrase
+
+- Each machine has the roster. A key from a passphrase puts its public half there, so a thief with one machine can try passphrases offline with no limit. A passkey is random and stays in the chip.
+- Each mushd serves the page, so a changed machine can serve a changed page. That page can steal a passphrase, and then the attacker has the key forever. With a passkey the page can only ask for signatures, while the tab is open, and only `root` needs a new tap.
+- The 24 words already cover the loss of all devices.
+
+#### Add a passkey
+
+1. Open the portal on any machine, and select **Add this browser**. The browser makes a passkey and shows a request with a check code.
+2. Approve the request on a control device with `manage`: `mush device approve <request>` or the Trust page of a session that has `manage`. The control device signs `passkey.add` with the rights.
+
+A passkey is bound to one domain. A passkey made at `mush.example.com` does not work at a Tailscale name. Add one passkey for each address that you use. `passkey.add` stores the domain and the allowed origins.
+
+#### Reach the portal from outside
+
+mush does not select the door. The owner selects one:
+
+| Door | What to do |
+|---|---|
+| LAN only | Set `portal.listen` to the LAN address, and open `http://<machine>:7120`. A passkey needs HTTPS or `localhost`, so use the mesh CA (section 10.1). |
+| Cloudflare Tunnel and Access | Run `cloudflared` with the same tunnel on two or more machines. Cloudflare uses a connector that works. |
+| Tailscale | `tailscale serve 7120` on one or more machines. |
+| An own proxy | nginx or Caddy with OIDC, to the port of one or more machines |
+
+The door only keeps strangers away from the page. It gives no right to act. Only a passkey in the roster can do that.
+
+**Caution:** remove the door of a machine when you remove the machine. Example: delete its Cloudflare connector. A removed machine with a door can still serve a changed page and ask for taps.
+
+**What the serving mushd can see.** The data of a shell or a copy goes through the mushd that serves the page. That mushd can read it, but it cannot start a session of its own. Use the portal through machines that you trust as much as the browser.
+
+**Older versions.** `passkey.add` is a statement that 0.1 does not know, and it is not critical. A machine on 0.1 ignores it, so it refuses orders from a browser but keeps all else.
+
+#### Before 2026-12-20
+
+The plan was a static page with iroh in WebAssembly ([spike 5](spikes/05-browser.md)). The passkey design replaces it. A browser cannot dial iroh directly, so a mushd must forward anyway, and a static host that can change the page has the same risk as a changed mushd.
 
 ### 9.2 Ideas behind the screens
 
@@ -732,7 +777,8 @@ This is not legal advice. The license text decides, not this table.
 | 3. Install and update | The scripts, the services, the updater, USB | A bad release goes back by itself on each system |
 | 4. Portal | `mush ui`, from the canvas | You do not need the CLI for a normal day |
 | 5. Names | Level 1 of section 10.1: names, service policy, then HTTPS | A browser on one machine opens `https://nas.home.internal` on another, on all three systems |
-| 6. More | `forward`, `wake`, the service socket, the mailbox, the browser portal, the private relay guide | Each one separately |
+| 6. More | `forward`, `wake`, the service socket, the mailbox, the private relay guide | Each one separately |
+| 7. Portal in each mushd | Section 9.1: the pages in mushd, `passkey.add`, the session grant, orders that each target checks, the guides for each door | Two machines serve mush.femur.dev. One stops, and the portal still works. A removed passkey cannot act. |
 
 **Step 1 is made, but it is not complete (2026-12-20).** These parts work with Windows and Linux programs on one computer, on the public relays and records:
 
