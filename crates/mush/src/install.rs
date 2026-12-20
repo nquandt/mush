@@ -65,7 +65,7 @@ const ACCOUNT: &str = "mush";
 #[cfg(windows)]
 const ACCOUNT: &str = r"NT AUTHORITY\LocalService";
 
-fn run(program: &str, args: &[&str]) -> Result<String> {
+pub(crate) fn run(program: &str, args: &[&str]) -> Result<String> {
     let out = Command::new(program)
         .args(args)
         .output()
@@ -359,7 +359,8 @@ fn services(l: &Layout) -> Result<()> {
         "[Unit]\nDescription=mushd: keeps this machine in its mesh\n\
          After=network-online.target mush-helper.service\nWants=network-online.target mush-helper.service\n\n\
          [Service]\nUser={ACCOUNT}\nGroup={ACCOUNT}\nExecStart={bin} --dir {m} daemon --helper {s}\n\
-         Restart=always\nRestartSec=2\nNoNewPrivileges=yes\nProtectSystem=full\nProtectHome=yes\nPrivateTmp=yes\n\n\
+         Restart=always\nRestartSec=2\nNoNewPrivileges=yes\nProtectSystem=full\nProtectHome=yes\nPrivateTmp=yes\n\
+         AmbientCapabilities=CAP_NET_BIND_SERVICE\nCapabilityBoundingSet=CAP_NET_BIND_SERVICE\n\n\
          [Install]\nWantedBy=multi-user.target\n",
         bin = l.bin.display(),
         m = l.machine.display(),

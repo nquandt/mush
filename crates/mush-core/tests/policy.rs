@@ -61,5 +61,5 @@ fn the_policy_permits_only_what_the_rules_say() {
 
     // A removed rule has no effect.
     setting(&mut store, &root, "allow.web", "");
-    assert!(!policy::allows(&store.roster(), &laptop, &nas, 443));
+    assert!(!policy::allows(store.roster(), &laptop, &nas, 443));
 }

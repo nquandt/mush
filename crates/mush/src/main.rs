@@ -2,6 +2,7 @@
 mod access;
 mod dns;
 mod names;
+mod resolver;
 mod control;
 mod install;
 mod owner;

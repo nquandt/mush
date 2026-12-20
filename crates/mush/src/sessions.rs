@@ -259,6 +259,14 @@ pub async fn run_helper(dir: Dir, socket: &str) -> Result<()> {
         store: Mutex::new(store),
     });
     tokio::spawn(crate::update::watch(files.clone()));
+    {
+        let gate = gate.clone();
+        tokio::spawn(crate::resolver::keep(move || {
+            let _ = gate.update();
+            let store = gate.store.lock().unwrap_or_else(|e| e.into_inner());
+            Some(store.roster().clone())
+        }));
+    }
     ipc::listen(socket, &daemon, move |mut r, w| {
         let gate = gate.clone();
         let files = files.clone();
