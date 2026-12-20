@@ -703,7 +703,10 @@ pub async fn set(node: &Node, name: &str, value: &str) -> Result<()> {
     if value.is_empty() {
         println!("Removed {name}.");
     } else {
-        println!("Set {name} to {value}.");
+        match value.char_indices().nth(60) {
+            Some((end, _)) => println!("Set {name} to {}... ({} characters).", &value[..end], value.len()),
+            None => println!("Set {name} to {value}."),
+        }
     }
     share(node).await;
     Ok(())

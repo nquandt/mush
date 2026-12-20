@@ -2,6 +2,7 @@
 mod access;
 mod dns;
 mod names;
+mod certs;
 mod resolver;
 mod control;
 mod install;
@@ -115,6 +116,10 @@ enum Command {
     Set { name: String, value: String },
     /// The names, the local addresses and the open ports of the machines
     Names,
+    /// HTTPS with the mesh CA. `mush set https.<machine> <local port>` then ends HTTPS on
+    /// port 443 of that machine.
+    #[command(subcommand)]
+    Ca(Ca),
     /// Give a machine a new name
     Name {
         machine: String,
@@ -218,6 +223,16 @@ enum Command {
     /// Work with files and ports for the helper
     #[command(hide = true)]
     Worker,
+}
+
+#[derive(Subcommand)]
+enum Ca {
+    /// Make the mesh CA. Its key stays on this control device. Set the name ending first
+    Init,
+    /// Sign a CA certificate for each machine (or only the named machines) that gave its TLS key
+    Sign { machines: Vec<String> },
+    /// Print the mesh CA as PEM, to install on a machine with a browser
+    Show,
 }
 
 #[derive(Subcommand)]
@@ -543,6 +558,9 @@ async fn other(p: &Place, command: Command) -> Result<()> {
                 Command::Name { machine, new } => owner::rename(&node, &machine, new).await,
                 Command::Set { name, value } => owner::set(&node, &name, &value).await,
                 Command::Names => owner::names(&node).await,
+                Command::Ca(Ca::Init) => certs::init(&node).await,
+                Command::Ca(Ca::Sign { machines }) => certs::sign(&node, &machines).await,
+                Command::Ca(Ca::Show) => certs::show(&node).await,
                 Command::Release(Release::Approve { version }) => {
                     update::approve(&node, version).await
                 }
@@ -609,6 +627,7 @@ async fn daemon(p: &Place, helper: Option<String>) -> Result<()> {
     );
     tokio::spawn(names::run(node.clone()));
     tokio::spawn(dns::run(node.clone()));
+    tokio::spawn(certs::run(node.clone()));
     let result = tokio::select! {
         r = node.start().run() => r,
         r = stop_signal() => r,

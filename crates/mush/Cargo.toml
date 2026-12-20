@@ -29,3 +29,9 @@ futures-util = { version = "0.3", default-features = false }
 tokio-util = { version = "0.7", features = ["io"] }
 # Checks the login token of Cloudflare Access for `mush ui --host`. rustls already has it.
 aws-lc-rs = "1"
+# HTTPS with the mesh CA (`mush ca`). The same rustls and aws-lc-rs as iroh.
+rcgen = { version = "0.14.12", default-features = false, features = ["crypto", "aws_lc_rs", "pem", "x509-parser"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "logging", "tls12"] }
+base64 = "0.22"
+time = "0.3"
+x509-parser = "0.18"

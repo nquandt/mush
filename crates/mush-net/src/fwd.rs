@@ -46,7 +46,9 @@ async fn answer(node: &Node, from: &Key, mut send: SendStream, mut recv: RecvStr
         send.finish()?;
         bail!("the policy does not permit port {port}");
     }
-    let tcp = match local(port).await {
+    // A different part of mush can listen for this port, for example to end HTTPS.
+    let to = node.local_port(port).unwrap_or(port);
+    let tcp = match local(to).await {
         Ok(t) => t,
         Err(e) => {
             send.write_all(&[CLOSED]).await?;

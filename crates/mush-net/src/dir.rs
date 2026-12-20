@@ -128,6 +128,15 @@ impl Dir {
         self.replace("presence", &postcard::to_stdvec(list)?)
     }
 
+    /// A private file of a different part of mush, for example a TLS key.
+    pub fn private_file(&self, name: &str) -> Result<Option<Vec<u8>>> {
+        self.read(name)
+    }
+
+    pub fn set_private_file(&self, name: &str, bytes: &[u8]) -> Result<()> {
+        self.replace(name, bytes)
+    }
+
     fn read(&self, name: &str) -> Result<Option<Vec<u8>>> {
         let mut out = Vec::new();
         match File::open(self.path.join(name)) {

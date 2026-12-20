@@ -147,6 +147,12 @@ struct State {
     handler: Option<Handler>,
     /// The connections of `mush/fwd/1` that this device dialed.
     forward: HashMap<Key, Connection>,
+    /// The public TLS key that the presence record gives.
+    tls: Vec<u8>,
+    /// The TLS key changed. The next presence record goes out soon.
+    tls_new: bool,
+    /// A port of the mesh, and the local port that gets its connections.
+    local_ports: HashMap<u16, u16>,
 }
 
 struct Inner {
@@ -207,6 +213,9 @@ impl Node {
             sessions: HashMap::new(),
             handler: None,
             forward: HashMap::new(),
+            tls: Vec::new(),
+            tls_new: false,
+            local_ports: HashMap::new(),
         };
         let ep = net.bind_with(&me, &[JOIN, SYNC, OP, FWD], search).await?;
         Ok(Node(Arc::new(Inner {
@@ -251,6 +260,32 @@ impl Node {
 
     pub fn store(&self) -> Store {
         self.state().store.clone()
+    }
+
+    pub fn dir(&self) -> &Dir {
+        &self.0.dir
+    }
+
+    /// Sends the connections for port `mesh` of this machine to the local port `to`. `None` stops it.
+    pub fn set_local_port(&self, mesh: u16, to: Option<u16>) {
+        let mut st = self.state();
+        match to {
+            Some(to) => st.local_ports.insert(mesh, to),
+            None => st.local_ports.remove(&mesh),
+        };
+    }
+
+    pub fn local_port(&self, mesh: u16) -> Option<u16> {
+        self.state().local_ports.get(&mesh).copied()
+    }
+
+    /// Sets the public TLS key for the next presence records.
+    pub fn set_tls(&self, spki: Vec<u8>) {
+        let mut st = self.state();
+        if st.tls != spki {
+            st.tls = spki;
+            st.tls_new = true;
+        }
     }
 
     pub fn heard(&self) -> HashMap<Key, Heard> {
@@ -445,6 +480,7 @@ impl Node {
             version: env!("CARGO_PKG_VERSION").into(),
             os: format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
             addrs: self.0.ep.addr().addrs.into_iter().take(8).collect(),
+            tls: st.tls.clone(),
         };
         let bytes = presence.sign(&self.0.me)?;
         st.heard.insert(
@@ -1170,6 +1206,9 @@ impl Node {
                 next = next.min(Instant::now() + Duration::from_secs(2));
             }
             seen = conns;
+            if std::mem::take(&mut self.state().tls_new) {
+                next = next.min(Instant::now());
+            }
             if Instant::now() < next {
                 continue;
             }

@@ -97,6 +97,10 @@ pub struct Presence {
     pub version: String,
     pub os: String,
     pub addrs: Vec<TransportAddr>,
+    /// The public TLS key of the machine (SPKI, DER), or empty. It comes after the other fields,
+    /// so a machine of version 0.1.0 reads the record and does not see it.
+    #[serde(skip)]
+    pub tls: Vec<u8>,
 }
 
 const SIGN: &[u8] = b"mush presence v1\0";
@@ -104,6 +108,9 @@ const SIGN: &[u8] = b"mush presence v1\0";
 impl Presence {
     pub fn sign(&self, secret: &Secret) -> Result<Vec<u8>> {
         let mut bytes = postcard::to_stdvec(self)?;
+        if !self.tls.is_empty() {
+            bytes.extend(postcard::to_stdvec(&self.tls)?);
+        }
         let signature = secret.sign(&[SIGN, &bytes].concat());
         bytes.extend_from_slice(&signature);
         Ok(bytes)
@@ -113,7 +120,11 @@ impl Presence {
         let (body, signature) = bytes
             .split_last_chunk::<64>()
             .filter(|_| bytes.len() <= MAX_PRESENCE)?;
-        let p: Presence = postcard::from_bytes(body).ok()?;
+        let (mut p, rest): (Presence, _) = postcard::take_from_bytes(body).ok()?;
+        // A newer version can add more fields after these.
+        if let Ok((tls, _)) = postcard::take_from_bytes::<Vec<u8>>(rest) {
+            p.tls = tls;
+        }
         (p.mesh == mesh && p.key.verify(&[SIGN, body].concat(), signature)).then_some(p)
     }
 
@@ -152,5 +163,51 @@ impl InviteToken {
         let wrong = "this is not a mush invite. An invite starts with `mush1_`";
         let body = text.trim().strip_prefix(INVITE).context(wrong)?;
         postcard::from_bytes(&B64.decode(body).context(wrong)?).context(wrong)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The record of version 0.1.0, with no TLS key.
+    #[derive(Serialize, Deserialize)]
+    struct Old {
+        mesh: Id,
+        key: Key,
+        number: u64,
+        version: String,
+        os: String,
+        addrs: Vec<TransportAddr>,
+    }
+
+    #[test]
+    fn presence_with_and_without_tls() {
+        let secret = Secret::from_seed(&[7; 32]);
+        let mesh = Id([3; 32]);
+        let mut p = Presence {
+            mesh,
+            key: secret.public(),
+            number: 5,
+            version: "0.2.0".into(),
+            os: "linux x86_64".into(),
+            addrs: vec![],
+            tls: vec![],
+        };
+        let plain = p.sign(&secret).unwrap();
+        assert_eq!(Presence::parse(&plain, mesh), Some(p.clone()));
+
+        p.tls = vec![1; 91];
+        let bytes = p.sign(&secret).unwrap();
+        assert_eq!(Presence::parse(&bytes, mesh), Some(p.clone()));
+        // A machine of version 0.1.0 reads the same record.
+        let body = &bytes[..bytes.len() - 64];
+        let old: Old = postcard::from_bytes(body).unwrap();
+        assert_eq!((old.number, old.version.as_str()), (5, "0.2.0"));
+        assert!(secret.public().verify(&[SIGN, body].concat(), bytes[bytes.len() - 64..].try_into().unwrap()));
+        // A changed key makes the signature wrong.
+        let mut bad = bytes.clone();
+        bad[body.len() - 1] ^= 1;
+        assert_eq!(Presence::parse(&bad, mesh), None);
     }
 }
