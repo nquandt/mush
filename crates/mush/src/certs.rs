@@ -348,6 +348,94 @@ pub async fn show(node: &Node) -> Result<()> {
     Ok(())
 }
 
+/// `mush ca trust`: installs the mesh CA in the trust store of this computer, after a question.
+/// Firefox, Java and containers can have their own list. Then install `mush ca show` there.
+pub async fn trust(node: &Node, remove: bool) -> Result<()> {
+    let r = node.roster();
+    let ca = setting(&r, CA).context("the mesh has no CA. Make one with `mush ca init`")?;
+    let suffix = policy::suffix(&r).unwrap_or_default();
+    let file = std::env::temp_dir().join(format!("mush-{}-ca.crt", r.mesh));
+    std::fs::write(&file, pem(&ca))?;
+    let question = if remove {
+        format!("Remove the CA of mesh \"{}\" from the trust store of this computer? [y/N]", r.name)
+    } else {
+        format!(
+            "Trust the CA of mesh \"{}\" on this computer? It can sign certificates only for *.{suffix}. [y/N]",
+            r.name
+        )
+    };
+    let answer = tokio::task::spawn_blocking(move || crate::owner::ask(&question)).await??;
+    if !crate::owner::yes(&answer) {
+        let _ = std::fs::remove_file(&file);
+        bail!("nothing changed");
+    }
+    let result = store::change(&r.name, &file, remove);
+    let _ = std::fs::remove_file(&file);
+    result?;
+    println!("{}", if remove { "Removed." } else { "Done. Start the browser again to use it." });
+    Ok(())
+}
+
+mod store {
+    use super::*;
+    use crate::install::run;
+    use std::path::Path;
+
+    /// The name of the certificate in the store of the system.
+    fn label(mesh: &str) -> String {
+        format!("mush {mesh} CA")
+    }
+
+    #[cfg(windows)]
+    pub fn change(mesh: &str, file: &Path, remove: bool) -> Result<()> {
+        // The store of the user. Windows asks the user again in its own window.
+        let f = file.to_string_lossy();
+        if remove {
+            run("certutil", &["-user", "-delstore", "Root", &label(mesh)])?;
+        } else {
+            run("certutil", &["-user", "-addstore", "Root", &f])?;
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn change(mesh: &str, file: &Path, remove: bool) -> Result<()> {
+        let home = std::env::var("HOME").context("no HOME")?;
+        let chain = format!("{home}/Library/Keychains/login.keychain-db");
+        let f = file.to_string_lossy();
+        if remove {
+            run("security", &["delete-certificate", "-c", &label(mesh), &chain])?;
+        } else {
+            // macOS asks for the password of the user.
+            run("security", &["add-trusted-cert", "-r", "trustRoot", "-k", &chain, &f])?;
+        }
+        Ok(())
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    pub fn change(mesh: &str, file: &Path, remove: bool) -> Result<()> {
+        // Debian and Ubuntu, then Fedora and Arch.
+        let (dir, update) = if Path::new("/usr/sbin/update-ca-certificates").exists()
+            || Path::new("/usr/bin/update-ca-certificates").exists()
+        {
+            ("/usr/local/share/ca-certificates", "update-ca-certificates")
+        } else if Path::new("/etc/pki/ca-trust/source/anchors").exists() {
+            ("/etc/pki/ca-trust/source/anchors", "update-ca-trust")
+        } else {
+            bail!("this system has no known trust store. Install the file of `mush ca show` by hand");
+        };
+        let name: String = mesh.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).collect();
+        let target = format!("{dir}/mush-{name}.crt");
+        if remove {
+            std::fs::remove_file(&target).with_context(|| format!("cannot remove {target}. Use sudo"))?;
+        } else {
+            std::fs::copy(file, &target).with_context(|| format!("cannot write {target}. Use sudo"))?;
+        }
+        run(update, &[])?;
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

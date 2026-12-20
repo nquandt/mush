@@ -1,6 +1,6 @@
 # mush: design and architecture
 
-Status: steps 1 and 2 of section 13 work, and the install of step 3 works, 2026-12-20. Section 13 gives the test results and the open parts.
+Status: steps 1, 2 and 4 of section 13 work, the install of step 3 works, and names with HTTPS of step 5 work between Windows and Linux, 2026-12-20. Release 0.1.0 is on GitHub. Section 13 gives the test results and the open parts.
 
 ## 1. What mush is
 
@@ -526,10 +526,10 @@ Open sessions hold an update for a maximum of 1 hour.
 ### 8.4 The files and the commands
 
 - The project key: `PROJECT_KEY` in `mush-core/src/release.rs`. Its private part is in a file on the computer of the maintainer, never in the repository.
-- A release: `releases/<version>/manifest`, `SHA256SUMS`, and one file `mush-<os>-<cpu>[.exe]` for each target, for example `mush-linux-x86_64`. `releases/latest` holds the newest version. The default place is `https://mush.femur.dev/releases`. The setting `release.url` in the roster changes it.
+- A release: `releases/<version>/manifest`, `SHA256SUMS`, and one file `mush-<os>-<cpu>[.exe]` for each target, for example `mush-linux-x86_64`. `releases/latest` holds the newest version. The default place is GitHub Releases: `https://github.com/nquandt/mush/releases/download/v<version>/<file>`, and `releases/latest/download/latest`. GitHub sends the files from `release-assets.githubusercontent.com`; the updater permits only that redirect. The setting `release.url` in the roster changes the place; a different place uses `<url>/<version>/<file>`.
 - The manifest is postcard data with the version, the time and a BLAKE3 hash and a size for each file, then an Ed25519 signature of the project key. The owner approves the BLAKE3 hash of the full manifest file.
 - `mush release approve [VERSION]` downloads and checks the manifest, then signs `release.approve`. `mush release ls` shows the version of each machine.
-- `scripts/publish.sh VERSION DIR --latest` signs the files of a folder and uploads them with their sums.
+- `scripts/publish.sh VERSION DIR --latest` signs the files of a folder and makes a GitHub release with them, their sums and the install scripts.
 - `install.sh` and `install.ps1` download `latest`, check the SHA-256 sum, and run `mush install`. They trust HTTPS. The updater trusts only the two signatures.
 
 What a machine does:
@@ -774,11 +774,31 @@ Faults that the tests found and that are now repaired:
 - `uninstall` left `/run/mush`, and on Windows the program file. Windows now removes the file at the next restart.
 - macOS refused the removal of the account `_mush` to the Drover agent (error -14120), probably because of a privacy rule. `uninstall` now gives a warning and continues. A new install uses the account again.
 
-Open in step 3: a live test of the updater, `install.sh` and `install.ps1` on `mush.femur.dev` (a Cloudflare Access rule for `*.femur.dev` blocks the site now), USB, static Linux builds for ARM, and a Windows helper below the 25 MB budget.
+Release 0.1.0 is on GitHub (2026-12-20), for linux-x86_64, macos-aarch64 and windows-x86_64. The downloads work without a login, and `mush release approve 0.1.0` checked the manifest from GitHub.
+
+Open in step 3: a live test of the updater with a good and a bad release, a live test of `install.sh` and `install.ps1` from GitHub, USB, static Linux builds and ARM builds, macos-x86_64, and a Windows helper below the 25 MB budget.
 
 Step 4, the local portal, works (2026-12-20). `mush ui` serves the pages from `web/` (React, TypeScript, Vite) and the API in [portal-api.md](portal-api.md) on 127.0.0.1. The pages are inside the program. A test on the mesh s2 passed: the list of machines with the path, `exec` on Linux and Windows, all file calls with a 3 MB file and a copy from Linux to Windows (same hash), a shell for the default account and for root on Linux and in PowerShell on Windows, the change of the window size, rename, tags, confirm, invite, and close invites. Requests without the token, with a wrong `Host` or with a wrong `Origin` get 401 or 403.
 
+**Remote mode (2026-12-20).** `mush ui --host <name> --access-team <team> --access-aud <aud>` serves the portal behind a Cloudflare Tunnel with Cloudflare Access. Each request needs a valid Access login token (RS256, the keys of the team, `aud`, `iss`, and the time). The pages also need it. The owner uses `mush.femur.dev` for their own mesh; each other owner makes their own tunnel. A test through the tunnel passed: the list of machines and a shell on Linux. [portal-api.md](portal-api.md) gives the setup.
+
 Open in step 4: hardware, disk and uptime facts, the activity log, a change of the rights of a control device, results of `exec` that arrive one machine at a time, a copy of a folder, and the browser portal for a phone.
+
+**Step 5 works between Windows and Linux (2026-12-20).** The settings and commands:
+
+- `mush set names s2.internal` sets the name ending. `mush set allow.<label> "<from> <to> <ports>"` adds a rule; `from` and `to` are `*`, `tag:x` or a machine name. `mush names` shows the names, the local addresses and the open ports.
+- Each machine gets a local address in `127.64.0.0/10` from the hash of its key. `mushd` listens there on the allowed ports and sends each TCP connection over `mush/fwd/1`. The other machine checks the policy again.
+- `mushd` answers DNS for the name ending on `127.63.255.53:53`. The helper sets the system: an NRPT rule on Windows, `/etc/resolver/<ending>` and `lo0` aliases on macOS, and a dummy link `mush0` with the routing domain `~<ending>` in systemd-resolved on Linux. The systemd unit gives `mushd` `CAP_NET_BIND_SERVICE`.
+- `mush ca init` makes the mesh CA with a name constraint for the ending. Its key stays on the control device. Each machine makes a P-256 TLS key and gives the public part in its presence record. `mush ca sign` signs a CA certificate for each machine that is valid only for its own name. The machine makes its own 7-day server certificate each day. `mush set https.<machine> <port>` makes that machine end HTTPS on port 443 and send the requests to the local port. `mush ca trust` installs the CA in the trust store of a computer after a question; `mush ca show` prints it.
+
+Tests that passed:
+
+- win1 (Windows) opened a web page on lin1 (Linux) by its local address in 7 ms. After a change of the rule, win1 got no connection, and after the change back it got the page again.
+- `nslookup lin1.s2.internal 127.63.255.53` gave the address. An unknown machine got NXDOMAIN, and a name outside the ending got REFUSED. On Linux, systemd-resolved sent only the ending to `mushd`, and other names still worked.
+- HTTPS from win1 to `lin1.s2.internal` with only the mesh CA as root: TLS 1.3 and the page. The name `win1.s2.internal` at the same address was refused. A unit test with rustls showed that a machine key cannot make a certificate for a different machine, and that the CA key cannot make one outside the ending.
+- In a Debian container, `update-ca-certificates` with the mesh CA made the chain of lin1 valid for its name only.
+
+Open in step 5: the NRPT rule on a Windows machine with the real helper (the Drover test account has no administrator rights), the macOS part (the Mac was off), a test in a real browser, a check of the name constraints in Chrome, Edge, Firefox and Safari, the public CA with DNS-01, and Linux without systemd-resolved.
 
 Do step 3 before you install mush on all machines. After that, each change can arrive as an update.
 
@@ -789,7 +809,7 @@ Spikes for step 0:
 3. Windows: a session for a user with no password, from a SYSTEM service.
 4. macOS: what a root daemon can read with and without Full Disk Access.
 5. A browser that dials `mushd` with iroh 1.7.0 as WebAssembly. **Done** in Edge ([result](spikes/05-browser.md)). Open: a phone, Safari and Firefox.
-6. Before step 5: the resolver setting, local addresses and CA name constraints on each system.
+6. Before step 5: the resolver setting, local addresses and CA name constraints on each system. **Partly done:** Windows and Linux work (see step 5). Open: macOS and the browsers.
 
 ## 14. Decisions for the owner
 

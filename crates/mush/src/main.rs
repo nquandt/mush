@@ -233,6 +233,12 @@ enum Ca {
     Sign { machines: Vec<String> },
     /// Print the mesh CA as PEM, to install on a machine with a browser
     Show,
+    /// Install the mesh CA in the trust store of this computer. mush asks first
+    Trust {
+        /// Remove it from the trust store
+        #[arg(long)]
+        remove: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -561,6 +567,7 @@ async fn other(p: &Place, command: Command) -> Result<()> {
                 Command::Ca(Ca::Init) => certs::init(&node).await,
                 Command::Ca(Ca::Sign { machines }) => certs::sign(&node, &machines).await,
                 Command::Ca(Ca::Show) => certs::show(&node).await,
+                Command::Ca(Ca::Trust { remove }) => certs::trust(&node, remove).await,
                 Command::Release(Release::Approve { version }) => {
                     update::approve(&node, version).await
                 }

@@ -18,7 +18,7 @@ pub fn machine_code(key: &Key) -> String {
 }
 
 /// Asks one question. It returns an empty text if there is no more input.
-fn ask(question: &str) -> Result<String> {
+pub(crate) fn ask(question: &str) -> Result<String> {
     print!("{question} ");
     std::io::stdout().flush()?;
     let mut line = String::new();
@@ -31,7 +31,7 @@ async fn ask_async(question: String) -> Result<String> {
     tokio::task::spawn_blocking(move || ask(&question)).await?
 }
 
-fn yes(answer: &str) -> bool {
+pub(crate) fn yes(answer: &str) -> bool {
     matches!(answer.to_lowercase().as_str(), "y" | "yes")
 }
 
