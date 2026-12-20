@@ -159,13 +159,14 @@ export function osFamily(os: string | null): 'linux' | 'macos' | 'windows' | 'ot
   return 'other';
 }
 
-export type PathLabel = 'local' | 'direct' | 'relay' | 'none';
+export type PathLabel = 'local' | 'direct' | 'relay' | 'none' | 'checking';
 
 /**
  * The contract gives `path: "direct" | "relay" | null` and `reachable`.
  * A reachable machine with no path is this machine itself ("local").
  */
 export function pathOf(m: Machine): PathLabel {
+  if (!m.checked) return 'checking';
   if (!m.reachable) return 'none';
   if (m.path === 'direct') return 'direct';
   if (m.path === 'relay') return 'relay';

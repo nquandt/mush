@@ -36,6 +36,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const inFlight = useRef<Promise<void> | null>(null);
   const lastLoad = useRef(0);
+  const loaded = useRef(false);
 
   useEffect(() => onUnauthorized(() => setUnauthorized(true)), []);
 
@@ -48,7 +49,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const refreshMachines = useCallback(() => {
     if (inFlight.current) return inFlight.current;
     setLoading(true);
+    // The first time: show the list from the roster at once, then the result of the dials.
+    const first = !loaded.current;
+    if (first) {
+      api.machines(true)
+        .then((m) => { if (!loaded.current) setMachines(m); })
+        .catch(() => { /* the full answer gives the error */ });
+    }
     const p = api.machines()
+      .then((m) => { loaded.current = true; return m; })
       .then((m) => { setMachines(m); setMachinesError(null); })
       .catch((e: Error) => setMachinesError(e.message))
       .finally(() => { setLoading(false); inFlight.current = null; lastLoad.current = Date.now(); });

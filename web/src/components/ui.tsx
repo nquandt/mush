@@ -10,6 +10,7 @@ const PATH_TEXT: Record<PathLabel, string> = {
   direct: 'Direct',
   relay: 'Relay',
   none: 'No answer',
+  checking: 'Checking',
 };
 
 const PATH_TITLE: Record<PathLabel, string> = {
@@ -17,14 +18,15 @@ const PATH_TITLE: Record<PathLabel, string> = {
   direct: 'A direct connection',
   relay: 'Through a relay. No direct path now; this is slower.',
   none: 'The machine does not answer now',
+  checking: 'The portal asks the machine now',
 };
 
 /** Small line icon: thick = local, thin = direct, dashed with box = relay, open = none. */
 function PathIcon({ kind }: { kind: PathLabel }) {
-  const c = kind === 'relay' ? 'var(--warn-text)' : kind === 'none' ? 'var(--text-muted)' : 'var(--accent)';
+  const c = kind === 'relay' ? 'var(--warn-text)' : kind === 'none' || kind === 'checking' ? 'var(--text-muted)' : 'var(--accent)';
   return (
     <svg width="28" height="12" viewBox="0 0 28 12" aria-hidden="true" className="path-icon">
-      {kind === 'none' ? (
+      {kind === 'none' || kind === 'checking' ? (
         <>
           <circle cx="4.5" cy="6" r="3" fill="none" stroke={c} strokeWidth="1.5" />
           <circle cx="23.5" cy="6" r="3" fill="none" stroke={c} strokeWidth="1.5" />

@@ -45,8 +45,9 @@ export function MachinesPage() {
     else setCur(key);
   };
 
+  const checking = (machines ?? []).some((m) => !m.checked);
   const summary = machines
-    ? `${answering} of ${machines.length} answer now.${newCount ? ` ${plural(newCount, 'new machine')} to confirm.` : ''}`
+    ? `${checking ? `${machines.length} machines. ${answering} sent news in the last 3 minutes; the portal checks each one now.` : `${answering} of ${machines.length} answer now.`}${newCount ? ` ${plural(newCount, 'new machine')} to confirm.` : ''}`
     : 'Asking each machine…';
 
   return (

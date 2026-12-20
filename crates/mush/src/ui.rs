@@ -377,9 +377,24 @@ struct MachineView {
     heard: Option<u64>,
     os: Option<String>,
     version: Option<String>,
+    /// `path` and `reachable` come from a dial now. If false, they are a guess from the last news.
+    checked: bool,
 }
 
-async fn machines(State(app): State<Shared>) -> Answer<Json<Vec<MachineView>>> {
+#[derive(Deserialize, Default)]
+struct MachinesQuery {
+    /// Do not dial: answer at once from the roster and the presence records.
+    #[serde(default)]
+    quick: bool,
+}
+
+/// A machine that sent news in this time is probably on.
+const RECENT_MS: u64 = 3 * 60 * 1000;
+
+async fn machines(
+    State(app): State<Shared>,
+    Query(q): Query<MachinesQuery>,
+) -> Answer<Json<Vec<MachineView>>> {
     need(&app, Caps::VIEW)?;
     let r = app.node.roster();
     let keys: Vec<Key> = r
@@ -390,7 +405,7 @@ async fn machines(State(app): State<Shared>) -> Answer<Json<Vec<MachineView>>> {
         .collect();
     let limit = Arc::new(Semaphore::new(AT_ONCE));
     let mut dials = JoinSet::new();
-    for k in keys.iter().copied() {
+    for k in keys.iter().copied().filter(|_| !q.quick) {
         let (node, limit) = (app.node.clone(), limit.clone());
         dials.spawn(async move {
             let _place = limit.acquire().await;
@@ -418,6 +433,7 @@ async fn machines(State(app): State<Shared>) -> Answer<Json<Vec<MachineView>>> {
             let m = r.machines.get(k)?;
             let h = heard.get(k);
             let path = paths.get(k).copied().flatten();
+            let recent = h.is_some_and(|h| now_ms().saturating_sub(h.at) < RECENT_MS);
             Some(MachineView {
                 key: k.to_string(),
                 short: k.short(),
@@ -430,11 +446,12 @@ async fn machines(State(app): State<Shared>) -> Answer<Json<Vec<MachineView>>> {
                     MachineState::Removed => return None,
                 },
                 code: owner::machine_code(k),
-                reachable: path.is_some(),
+                reachable: if q.quick { recent } else { path.is_some() },
                 path,
                 heard: h.map(|h| h.at),
                 os: h.map(|h| h.presence.os.clone()),
                 version: h.map(|h| h.presence.version.clone()),
+                checked: !q.quick,
             })
         })
         .collect();

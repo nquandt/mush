@@ -23,6 +23,8 @@ export interface Machine {
   heard: number | null;
   os: string | null;
   version: string | null;
+  /** false: `reachable` is a guess from the last news, and `path` is not known yet. */
+  checked: boolean;
 }
 
 export interface Who {

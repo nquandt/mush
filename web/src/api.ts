@@ -92,7 +92,7 @@ function fileQuery(key: string, path: string, who: Who): string {
 
 export const api = {
   state: () => getJson<State>('/api/state'),
-  machines: () => getJson<Machine[]>('/api/machines'),
+  machines: (quick = false) => getJson<Machine[]>(quick ? '/api/machines?quick=true' : '/api/machines'),
   confirm: (keys: string[]) => postJson<{ confirmed: number }>('/api/machines/confirm', { keys }),
   rename: (key: string, name: string) => postJson('/api/machines/rename', { key, name }),
   setTags: (key: string, tags: string[]) => postJson('/api/machines/tags', { key, tags }),

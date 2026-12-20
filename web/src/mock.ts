@@ -27,7 +27,7 @@ function machine(i: number, m: Partial<Machine> & { name: string }): Machine {
   const key = hex(100 + i);
   return {
     key, short: key.slice(0, 10), tags: [], state: 'ok', code: 'otter-lamp-42', reachable: true,
-    path: 'direct', heard: now - 20_000, os: 'linux x86_64', version: '0.1.0', ...m,
+    path: 'direct', heard: now - 20_000, os: 'linux x86_64', version: '0.1.0', checked: true, ...m,
   };
 }
 
