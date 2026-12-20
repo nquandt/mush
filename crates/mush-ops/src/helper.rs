@@ -117,6 +117,10 @@ fn begin(gate: &dyn Gate, op: &Op) -> Result<Option<Running>> {
             power(op.what == What::Reboot)?;
             return Ok(None);
         }
+        What::Wake { mac, broadcast } => {
+            wake(mac, broadcast)?;
+            return Ok(None);
+        }
     };
     let name = run.command.first().cloned().unwrap_or("the shell".into());
     mush_platform::start(&run)
@@ -269,5 +273,30 @@ async fn session(
     let _ = timeout(Duration::from_secs(10), &mut reader).await;
     reader.abort();
     tx.finish().await;
+    Ok(())
+}
+
+/// The magic packet: 6 bytes 0xff, then the MAC address 16 times. Some cards listen on port 7,
+/// most on port 9. Send it a few times, because UDP can lose it.
+fn wake(mac: &[u8; 6], broadcast: &[u8; 4]) -> Result<()> {
+    let mut packet = vec![0xff; 6];
+    for _ in 0..16 {
+        packet.extend_from_slice(mac);
+    }
+    let socket = std::net::UdpSocket::bind(("0.0.0.0", 0))?;
+    socket.set_broadcast(true)?;
+    let mut sent = 0;
+    for _ in 0..3 {
+        for to in [std::net::Ipv4Addr::from(*broadcast), std::net::Ipv4Addr::BROADCAST] {
+            for port in [9, 7] {
+                if socket.send_to(&packet, (to, port)).is_ok() {
+                    sent += 1;
+                }
+            }
+        }
+    }
+    if sent == 0 {
+        bail!("cannot send the Wake-on-LAN packet");
+    }
     Ok(())
 }

@@ -547,6 +547,62 @@ pub async fn forward(
     Ok(0)
 }
 
+// ---- wake ----
+
+/// `mush wake`: an awake machine on the same network sends a Wake-on-LAN packet.
+pub async fn wake(p: &Place, machine: &str) -> Result<i32> {
+    use crate::wake;
+    // Get the newest presence records first.
+    refresh(p, None).await?;
+    let d = dialer(p).await?;
+    let r = d.roster().clone();
+    let heard = d.heard().clone();
+    d.close().await;
+    let key = one_machine(&r, machine)?;
+    let target = heard.get(&key).map(|h| h.lan.clone()).unwrap_or_default();
+    wake::check_target(machine, &target)?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64);
+    // The newest news first. A record older than 30 minutes is from a machine that can be asleep.
+    let mut others: Vec<_> = r
+        .machines
+        .iter()
+        .filter(|(k, _)| **k != key && r.is_machine(k))
+        .filter_map(|(k, m)| {
+            let h = heard.get(k)?;
+            let awake = now.saturating_sub(h.number) < 30 * 60 * 1000;
+            Some((m.name.clone(), h.lan.clone(), awake, h.number))
+        })
+        .collect();
+    others.sort_by_key(|o| std::cmp::Reverse(o.3));
+    let list = wake::helpers(&target, others.iter().map(|(n, l, a, _)| (n.as_str(), &l[..], *a)));
+    if list.is_empty() {
+        return Err(wake::none_near(machine));
+    }
+    for (name, card) in list {
+        let op = Op {
+            who: Who::Default,
+            what: What::Wake {
+                mac: card.mac,
+                broadcast: card.broadcast(),
+            },
+        };
+        match Machine::start(p, &name, &op).await {
+            Ok((m, _)) => {
+                println!(
+                    "\"{name}\" sent a Wake-on-LAN packet for \"{machine}\" ({}). The machine needs Wake-on-LAN on in its firmware.",
+                    wake::mac_text(&card.mac)
+                );
+                m.close().await;
+                return Ok(0);
+            }
+            Err(e) => eprintln!("{name}: {e:#}"),
+        }
+    }
+    bail!("no machine could send the packet")
+}
+
 #[cfg(test)]
 mod tests {
     use super::{End::*, end, safe};
@@ -569,3 +625,4 @@ mod tests {
         }
     }
 }
+

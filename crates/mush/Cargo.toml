@@ -35,3 +35,4 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc
 base64 = "0.22"
 time = "0.3"
 x509-parser = "0.18"
+netdev = { version = "0.48", default-features = false }

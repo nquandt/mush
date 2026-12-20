@@ -800,6 +800,8 @@ Tests that passed:
 
 Open in step 5: the NRPT rule on a Windows machine with the real helper (the Drover test account has no administrator rights), the macOS part (the Mac was off), a test in a real browser, a check of the name constraints in Chrome, Edge, Firefox and Safari, the public CA with DNS-01, and Linux without systemd-resolved.
 
+**Step 6: `forward` and `wake` work (2026-12-20).** `forward` came with step 2. For `wake`, each machine gives the MAC and the IPv4 network of each private card in its presence record. `mush wake nas` selects a machine with recent news on the same network, and its helper sends the magic packet to the broadcast address of that network and to 255.255.255.255, on ports 9 and 7. A test passed: win1 sent the packet for lin1 over the WSL network, and lin1 got 102 correct bytes. Open: a real sleeping machine on the LAN of the cluster.
+
 Do step 3 before you install mush on all machines. After that, each change can arrive as an update.
 
 Spikes for step 0:

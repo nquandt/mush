@@ -45,7 +45,7 @@ impl Session {
             .context("the machine closed the session")?
         {
             Down::Started => Ok(Session { tx, rx }),
-            Down::Exit(_) if matches!(op.what, What::Reboot | What::PowerOff) => {
+            Down::Exit(_) if matches!(op.what, What::Reboot | What::PowerOff | What::Wake { .. }) => {
                 tx.send(&Up::Bye).await?;
                 Ok(Session { tx, rx })
             }

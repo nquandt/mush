@@ -101,6 +101,33 @@ pub struct Presence {
     /// so a machine of version 0.1.0 reads the record and does not see it.
     #[serde(skip)]
     pub tls: Vec<u8>,
+    /// The networks of the machine, for Wake-on-LAN. It comes after `tls`.
+    #[serde(skip)]
+    pub lan: Vec<Lan>,
+}
+
+/// A network card of a machine with an IPv4 network.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Lan {
+    pub mac: [u8; 6],
+    pub ip: [u8; 4],
+    pub prefix: u8,
+}
+
+impl Lan {
+    fn mask(&self) -> u32 {
+        u32::MAX.checked_shl(32 - u32::from(self.prefix.min(32))).unwrap_or(0)
+    }
+
+    /// The two cards are on the same network.
+    pub fn same_net(&self, other: &Lan) -> bool {
+        let m = self.mask();
+        self.prefix == other.prefix && u32::from_be_bytes(self.ip) & m == u32::from_be_bytes(other.ip) & m
+    }
+
+    pub fn broadcast(&self) -> [u8; 4] {
+        (u32::from_be_bytes(self.ip) | !self.mask()).to_be_bytes()
+    }
 }
 
 const SIGN: &[u8] = b"mush presence v1\0";
@@ -108,8 +135,11 @@ const SIGN: &[u8] = b"mush presence v1\0";
 impl Presence {
     pub fn sign(&self, secret: &Secret) -> Result<Vec<u8>> {
         let mut bytes = postcard::to_stdvec(self)?;
-        if !self.tls.is_empty() {
+        if !self.tls.is_empty() || !self.lan.is_empty() {
             bytes.extend(postcard::to_stdvec(&self.tls)?);
+        }
+        if !self.lan.is_empty() {
+            bytes.extend(postcard::to_stdvec(&self.lan)?);
         }
         let signature = secret.sign(&[SIGN, &bytes].concat());
         bytes.extend_from_slice(&signature);
@@ -122,8 +152,11 @@ impl Presence {
             .filter(|_| bytes.len() <= MAX_PRESENCE)?;
         let (mut p, rest): (Presence, _) = postcard::take_from_bytes(body).ok()?;
         // A newer version can add more fields after these.
-        if let Ok((tls, _)) = postcard::take_from_bytes::<Vec<u8>>(rest) {
+        if let Ok((tls, rest)) = postcard::take_from_bytes::<Vec<u8>>(rest) {
             p.tls = tls;
+            if let Ok((lan, _)) = postcard::take_from_bytes::<Vec<Lan>>(rest) {
+                p.lan = lan;
+            }
         }
         (p.mesh == mesh && p.key.verify(&[SIGN, body].concat(), signature)).then_some(p)
     }
@@ -193,6 +226,7 @@ mod tests {
             os: "linux x86_64".into(),
             addrs: vec![],
             tls: vec![],
+            lan: vec![],
         };
         let plain = p.sign(&secret).unwrap();
         assert_eq!(Presence::parse(&plain, mesh), Some(p.clone()));
@@ -205,6 +239,10 @@ mod tests {
         let old: Old = postcard::from_bytes(body).unwrap();
         assert_eq!((old.number, old.version.as_str()), (5, "0.2.0"));
         assert!(secret.public().verify(&[SIGN, body].concat(), bytes[bytes.len() - 64..].try_into().unwrap()));
+        // Networks with no TLS key.
+        p.tls = vec![];
+        p.lan = vec![Lan { mac: [1, 2, 3, 4, 5, 6], ip: [192, 168, 1, 20], prefix: 24 }];
+        assert_eq!(Presence::parse(&p.sign(&secret).unwrap(), mesh), Some(p.clone()));
         // A changed key makes the signature wrong.
         let mut bad = bytes.clone();
         bad[body.len() - 1] ^= 1;

@@ -45,6 +45,8 @@ pub enum What {
     Worker,
     Reboot,
     PowerOff,
+    /// Send a Wake-on-LAN packet for a different machine on the same network.
+    Wake { mac: [u8; 6], broadcast: [u8; 4] },
 }
 
 /// One request of the owner.
@@ -59,6 +61,7 @@ impl Op {
     pub fn needs(&self) -> Caps {
         match (&self.who, &self.what) {
             (_, What::Reboot | What::PowerOff) => Caps::ROOT,
+            (_, What::Wake { .. }) => Caps::USER,
             (Who::Default, _) => Caps::USER,
             // A different account can be an administrator.
             (Who::Root | Who::Named(_), _) => Caps::ROOT,
@@ -80,6 +83,7 @@ impl Op {
             What::Worker => "files".into(),
             What::Reboot => "reboot".into(),
             What::PowerOff => "power off".into(),
+            What::Wake { .. } => "wake".into(),
         };
         format!("{who} {what}")
     }

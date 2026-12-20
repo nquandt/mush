@@ -149,8 +149,10 @@ struct State {
     forward: HashMap<Key, Connection>,
     /// The public TLS key that the presence record gives.
     tls: Vec<u8>,
-    /// The TLS key changed. The next presence record goes out soon.
-    tls_new: bool,
+    /// The networks that the presence record gives.
+    lan: Vec<crate::wire::Lan>,
+    /// The TLS key or the networks changed. The next presence record goes out soon.
+    news: bool,
     /// A port of the mesh, and the local port that gets its connections.
     local_ports: HashMap<u16, u16>,
 }
@@ -214,7 +216,8 @@ impl Node {
             handler: None,
             forward: HashMap::new(),
             tls: Vec::new(),
-            tls_new: false,
+            lan: Vec::new(),
+            news: false,
             local_ports: HashMap::new(),
         };
         let ep = net.bind_with(&me, &[JOIN, SYNC, OP, FWD], search).await?;
@@ -284,7 +287,16 @@ impl Node {
         let mut st = self.state();
         if st.tls != spki {
             st.tls = spki;
-            st.tls_new = true;
+            st.news = true;
+        }
+    }
+
+    /// Sets the networks of this machine for the next presence records.
+    pub fn set_lan(&self, lan: Vec<crate::wire::Lan>) {
+        let mut st = self.state();
+        if st.lan != lan {
+            st.lan = lan;
+            st.news = true;
         }
     }
 
@@ -481,6 +493,7 @@ impl Node {
             os: format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
             addrs: self.0.ep.addr().addrs.into_iter().take(8).collect(),
             tls: st.tls.clone(),
+            lan: st.lan.clone(),
         };
         let bytes = presence.sign(&self.0.me)?;
         st.heard.insert(
@@ -1206,7 +1219,7 @@ impl Node {
                 next = next.min(Instant::now() + Duration::from_secs(2));
             }
             seen = conns;
-            if std::mem::take(&mut self.state().tls_new) {
+            if std::mem::take(&mut self.state().news) {
                 next = next.min(Instant::now());
             }
             if Instant::now() < next {

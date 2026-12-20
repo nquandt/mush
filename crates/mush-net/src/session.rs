@@ -127,6 +127,11 @@ impl Dialer {
         &self.roster
     }
 
+    /// The last presence record of each member that this device has.
+    pub fn heard(&self) -> &HashMap<Key, Presence> {
+        &self.heard
+    }
+
     pub fn secret(&self) -> &Secret {
         &self.me
     }

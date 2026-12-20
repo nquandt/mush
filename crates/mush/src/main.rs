@@ -2,6 +2,7 @@
 mod access;
 mod dns;
 mod names;
+mod wake;
 mod certs;
 mod resolver;
 mod control;
@@ -201,6 +202,8 @@ enum Command {
     Reboot { machine: String },
     /// Stop a machine. You must then start it by hand
     Off { machine: String },
+    /// Start a machine that sleeps or is off, with Wake-on-LAN from a machine on the same network
+    Wake { machine: String },
     /// Do the work of a machine: stay connected, and accept sessions
     Daemon {
         /// The socket of the helper. The default: do the sessions in this process
@@ -463,6 +466,7 @@ async fn run(cli: Cli) -> Result<i32> {
         } => control::forward(p, &machine, port, &host, local, &who).await,
         Command::Reboot { machine } => control::power(p, &machine, What::Reboot).await,
         Command::Off { machine } => control::power(p, &machine, What::PowerOff).await,
+        Command::Wake { machine } => control::wake(p, &machine).await,
         command => other(p, command).await.map(|()| 0),
     }
 }
@@ -635,6 +639,7 @@ async fn daemon(p: &Place, helper: Option<String>) -> Result<()> {
     tokio::spawn(names::run(node.clone()));
     tokio::spawn(dns::run(node.clone()));
     tokio::spawn(certs::run(node.clone()));
+    tokio::spawn(wake::run(node.clone()));
     let result = tokio::select! {
         r = node.start().run() => r,
         r = stop_signal() => r,
