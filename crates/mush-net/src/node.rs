@@ -183,6 +183,8 @@ struct Inner {
     local: OnceCell<Endpoint>,
     /// The relays in use, from the settings. `None` before the first change.
     relays: Mutex<Option<crate::relays::Plan>>,
+    /// The services that programs on this machine offer, and their local TCP ports.
+    services: Mutex<HashMap<String, u16>>,
 }
 
 #[derive(Clone)]
@@ -248,6 +250,7 @@ impl Node {
             synced: AtomicBool::new(false),
             local: OnceCell::new(),
             relays: Mutex::new(None),
+            services: Mutex::new(HashMap::new()),
         }));
         node.sync_relays().await;
         Ok(node)
@@ -324,6 +327,34 @@ impl Node {
     pub fn connected(&self) -> Vec<Key> {
         let keys: HashSet<Key> = self.state().conns.values().map(|(k, _)| *k).collect();
         keys.into_iter().collect()
+    }
+
+    /// A program on this machine offers `name` on a local TCP port. Only one program can offer
+    /// a name. False if a different program has it.
+    pub fn offer_service(&self, name: &str, port: u16) -> bool {
+        let mut s = self.0.services.lock().unwrap_or_else(|e| e.into_inner());
+        if s.contains_key(name) {
+            return false;
+        }
+        s.insert(name.to_string(), port);
+        true
+    }
+
+    pub fn withdraw_service(&self, name: &str) {
+        self.0.services.lock().unwrap_or_else(|e| e.into_inner()).remove(name);
+    }
+
+    /// The local port of an offered service.
+    pub fn service_port(&self, name: &str) -> Option<u16> {
+        self.0.services.lock().unwrap_or_else(|e| e.into_inner()).get(name).copied()
+    }
+
+    /// The offered services, by name.
+    pub fn services(&self) -> Vec<String> {
+        let mut v: Vec<String> =
+            self.0.services.lock().unwrap_or_else(|e| e.into_inner()).keys().cloned().collect();
+        v.sort();
+        v
     }
 
     /// Waits for a change of the roster.

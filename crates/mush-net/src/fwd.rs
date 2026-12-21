@@ -6,6 +6,10 @@
 //! then connects to the port on its own loopback address and answers one byte: [`OK`],
 //! [`REFUSED`] or [`CLOSED`]. After `OK`, the stream carries the bytes of the TCP connection.
 //!
+//! A service stream sends port 0, then the length of the name (u8) and the name. The target
+//! checks the policy for the service and connects to the local port that the program gave
+//! when it offered the service (section 10 of the architecture).
+//!
 //! The policy names machines, not persons: each program on an allowed machine can connect.
 use crate::Node;
 use anyhow::{Context, Result, bail};
@@ -41,6 +45,9 @@ pub async fn serve(node: Node, from: Key, conn: Connection) {
 
 async fn answer(node: &Node, from: &Key, mut send: SendStream, mut recv: RecvStream) -> Result<()> {
     let port = timeout(CONNECT, recv.read_u16()).await??;
+    if port == 0 {
+        return answer_service(node, from, send, recv).await;
+    }
     if !policy::allows(&node.roster(), from, &node.key(), port) {
         send.write_all(&[REFUSED]).await?;
         send.finish()?;
@@ -49,6 +56,32 @@ async fn answer(node: &Node, from: &Key, mut send: SendStream, mut recv: RecvStr
     // A different part of mush can listen for this port, for example to end HTTPS.
     let to = node.local_port(port).unwrap_or(port);
     let tcp = match local(to).await {
+        Ok(t) => t,
+        Err(e) => {
+            send.write_all(&[CLOSED]).await?;
+            send.finish()?;
+            return Err(e);
+        }
+    };
+    send.write_all(&[OK]).await?;
+    join(tcp, send, recv).await
+}
+
+async fn answer_service(node: &Node, from: &Key, mut send: SendStream, mut recv: RecvStream) -> Result<()> {
+    let len = timeout(CONNECT, recv.read_u8()).await?? as usize;
+    let mut name = vec![0; len];
+    timeout(CONNECT, recv.read_exact(&mut name)).await??;
+    let name = String::from_utf8(name).unwrap_or_default();
+    if !policy::allows_service(&node.roster(), from, &node.key(), &name) {
+        send.write_all(&[REFUSED]).await?;
+        send.finish()?;
+        bail!("the policy does not permit the service {name:?}");
+    }
+    let tcp = match node.service_port(&name) {
+        Some(port) => local(port).await,
+        None => Err(anyhow::anyhow!("no program offers {name}")),
+    };
+    let tcp = match tcp {
         Ok(t) => t,
         Err(e) => {
             send.write_all(&[CLOSED]).await?;
@@ -88,6 +121,27 @@ pub async fn join(tcp: TcpStream, mut send: SendStream, mut recv: RecvStream) ->
     };
     let (a, b) = tokio::join!(up, down);
     a.and(b)
+}
+
+/// The dialing side. Opens a stream to the service `name` on `to`.
+pub async fn open_service(node: &Node, to: &Key, name: &str) -> Result<(SendStream, RecvStream)> {
+    if !policy::good_service(name) {
+        bail!("{name:?} is not a service name such as drover.agent");
+    }
+    let conn = node.connect_forward(to).await?;
+    let (mut send, mut recv) = conn.open_bi().await?;
+    let mut head = vec![0, 0, name.len() as u8];
+    head.extend_from_slice(name.as_bytes());
+    send.write_all(&head).await?;
+    let answer = timeout(2 * CONNECT + Duration::from_secs(5), recv.read_u8())
+        .await
+        .context("no answer")??;
+    match answer {
+        OK => Ok((send, recv)),
+        REFUSED => bail!("the policy of the mesh does not permit the service {name}"),
+        CLOSED => bail!("no program offers {name} there"),
+        n => bail!("unknown answer {n}"),
+    }
 }
 
 /// The dialing side. Opens a stream to `port` on `to`. The error tells why the target refused.

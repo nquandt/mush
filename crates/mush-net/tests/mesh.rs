@@ -371,3 +371,53 @@ async fn only_a_control_device_opens_a_session() {
     assert!(e.to_string().contains("right"), "{e:#}");
     drop(t);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_service_by_the_policy() {
+    let w = World::new("services");
+    let laptop = w.open("laptop").await;
+    let _tl = laptop.start_accept();
+    let token = invite(&laptop, 2, vec![laptop.key()]);
+    w.join(&token, "a").await.unwrap();
+    w.join(&token, "b").await.unwrap();
+    let (a, _ta) = w.start("a").await;
+    let (b, _tb) = w.start("b").await;
+    // A program on b: an echo server on a local TCP port.
+    let echo = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = echo.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((mut s, _)) = echo.accept().await {
+            tokio::spawn(async move {
+                let (mut r, mut w) = s.split();
+                let _ = tokio::io::copy(&mut r, &mut w).await;
+            });
+        }
+    });
+    assert!(b.offer_service("echo.test", port));
+    assert!(!b.offer_service("echo.test", port + 1), "one program for one name");
+    until("b knows a", 20, || b.roster().is_machine(&a.key())).await;
+    until("a knows b", 20, || a.roster().is_machine(&b.key())).await;
+    // No rule: refused.
+    let e = mush_net::fwd::open_service(&a, &b.key(), "echo.test").await.err().unwrap();
+    assert!(e.to_string().contains("policy"), "{e:#}");
+    laptop
+        .sign(Kind::Setting {
+            name: "allow.echo".into(),
+            value: "* * svc:echo.test".into(),
+        })
+        .unwrap();
+    laptop.reach(2).await;
+    until("b has the rule", 20, || b.roster().settings.contains_key("allow.echo")).await;
+    let (mut tx, mut rx) = mush_net::fwd::open_service(&a, &b.key(), "echo.test").await.unwrap();
+    tx.write_all(b"ping").await.unwrap();
+    let mut back = [0; 4];
+    rx.read_exact(&mut back).await.unwrap();
+    assert_eq!(&back, b"ping");
+    // The rule names one service, and a port rule does not open a service.
+    let e = mush_net::fwd::open_service(&a, &b.key(), "other.test").await.err().unwrap();
+    assert!(e.to_string().contains("policy"), "{e:#}");
+    // After the program stops its offer, nothing answers.
+    b.withdraw_service("echo.test");
+    let e = mush_net::fwd::open_service(&a, &b.key(), "echo.test").await.err().unwrap();
+    assert!(e.to_string().contains("no program"), "{e:#}");
+}

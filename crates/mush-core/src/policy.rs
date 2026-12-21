@@ -5,7 +5,9 @@
 //! - `names` = the name ending, for example `home.internal` or `mesh.example.com`.
 //!   No value, or an empty value, means no names.
 //! - `allow.<label>` = `<from> <to> <ports>`. Each part is `*`, `tag:<tag>` or a machine name.
-//!   `<ports>` is `*`, or a list such as `22,80,8000-8100`. An empty value removes the rule.
+//!   `<ports>` is `*`, or a list such as `22,80,8000-8100,svc:drover.agent`. An item `svc:<name>`
+//!   is a service that a program offers on the local socket of `mushd` (section 10). `*` is all
+//!   ports, but no service. An empty value removes the rule.
 //!
 //! The default is no access. A rule permits each program on a `<from>` machine to open TCP
 //! connections to the ports of the `<to>` machine. It does not permit the reverse.
@@ -54,6 +56,7 @@ pub struct Rule {
     pub to: Who,
     /// Inclusive ranges.
     pub ports: Vec<(u16, u16)>,
+    pub services: Vec<String>,
 }
 
 impl Rule {
@@ -63,33 +66,53 @@ impl Rule {
             return Err("write a rule as <from> <to> <ports>, for example tag:desk nas 443".into());
         };
         let who = |t: &str| Who::parse(t).ok_or(format!("\"{t}\" is not *, tag:<tag> or a machine name"));
+        let (ports, services) = parse_ports(ports)?;
         Ok(Rule {
             from: who(from)?,
             to: who(to)?,
-            ports: parse_ports(ports)?,
+            ports,
+            services,
         })
     }
 
     pub fn has_port(&self, port: u16) -> bool {
         self.ports.iter().any(|(a, b)| (*a..=*b).contains(&port))
     }
+
+    pub fn has_service(&self, name: &str) -> bool {
+        self.services.iter().any(|s| s == name)
+    }
 }
 
-fn parse_ports(text: &str) -> Result<Vec<(u16, u16)>, String> {
+/// A service name: parts of a-z, 0-9 and `-`, with a dot between them, for example `drover.agent`.
+pub fn good_service(name: &str) -> bool {
+    name.len() <= 100 && name.split('.').all(crate::statement::good_name)
+}
+
+type PortsAndServices = (Vec<(u16, u16)>, Vec<String>);
+
+fn parse_ports(text: &str) -> Result<PortsAndServices, String> {
     if text == "*" {
-        return Ok(vec![(1, u16::MAX)]);
+        return Ok((vec![(1, u16::MAX)], Vec::new()));
     }
-    let bad = || format!("\"{text}\" is not a list of ports such as 22,80,8000-8100");
-    text.split(',')
-        .map(|p| {
-            let (a, b) = p.split_once('-').unwrap_or((p, p));
-            let (a, b): (u16, u16) = (a.parse().map_err(|_| bad())?, b.parse().map_err(|_| bad())?);
-            if a == 0 || a > b {
+    let bad = || format!("\"{text}\" is not a list of ports such as 22,80,8000-8100,svc:name");
+    let (mut ports, mut services) = (Vec::new(), Vec::new());
+    for p in text.split(',') {
+        if let Some(s) = p.strip_prefix("svc:") {
+            if !good_service(s) {
                 return Err(bad());
             }
-            Ok((a, b))
-        })
-        .collect()
+            services.push(s.to_string());
+            continue;
+        }
+        let (a, b) = p.split_once('-').unwrap_or((p, p));
+        let (a, b): (u16, u16) = (a.parse().map_err(|_| bad())?, b.parse().map_err(|_| bad())?);
+        if a == 0 || a > b {
+            return Err(bad());
+        }
+        ports.push((a, b));
+    }
+    Ok((ports, services))
 }
 
 /// The rules in the roster. A rule with a wrong value has no effect.
@@ -108,6 +131,14 @@ pub fn allows(roster: &Roster, from: &Key, to: &Key, port: u16) -> bool {
         && rules(roster)
             .iter()
             .any(|r| r.has_port(port) && r.from.matches(roster, from) && r.to.matches(roster, to))
+}
+
+/// Can `from` open a stream to the service `name` on `to`?
+pub fn allows_service(roster: &Roster, from: &Key, to: &Key, name: &str) -> bool {
+    from != to
+        && rules(roster)
+            .iter()
+            .any(|r| r.has_service(name) && r.from.matches(roster, from) && r.to.matches(roster, to))
 }
 
 /// The ports that `from` can open on each other machine.
@@ -192,7 +223,14 @@ mod tests {
         assert_eq!(r.to, Who::Name("nas".into()));
         assert!(r.has_port(22) && r.has_port(8050) && !r.has_port(80));
         assert!(Rule::parse("* * *").unwrap().has_port(65535));
-        for bad in ["a b", "a b 0", "a b 9-3", "a b 70000", "Tag:x b 1", "a b x", "tag: b 1"] {
+        assert!(!Rule::parse("* * *").unwrap().has_service("drover.agent"));
+        let r = Rule::parse("tag:worker tag:worker 22,svc:drover.agent").unwrap();
+        assert!(r.has_port(22) && r.has_service("drover.agent") && !r.has_service("drover"));
+        assert!(Rule::parse("a b svc:x").unwrap().ports.is_empty());
+        for bad in [
+            "a b", "a b 0", "a b 9-3", "a b 70000", "Tag:x b 1", "a b x", "tag: b 1", "a b svc:",
+            "a b svc:A", "a b svc:x..y", "a b svc:-x",
+        ] {
             assert!(Rule::parse(bad).is_err(), "{bad}");
         }
     }

@@ -13,6 +13,7 @@ mod passkeys;
 mod sessions;
 mod ui;
 mod update;
+mod svc;
 
 use anyhow::{Context, Result};
 use clap::{Args, Parser, Subcommand};
@@ -203,6 +204,9 @@ enum Command {
         #[command(flatten)]
         who: WhoArgs,
     },
+    /// Streams between programs on two machines, by the policy of the mesh (`svc:` in `allow.*`)
+    #[command(subcommand)]
+    Service(Service),
     /// Restart a machine
     Reboot { machine: String },
     /// Stop a machine. You must then start it by hand
@@ -487,8 +491,25 @@ async fn run(cli: Cli) -> Result<i32> {
         Command::Reboot { machine } => control::power(p, &machine, What::Reboot).await,
         Command::Off { machine } => control::power(p, &machine, What::PowerOff).await,
         Command::Wake { machine } => control::wake(p, &machine).await,
+        Command::Service(s) => match s {
+            Service::Offer { name, port } => svc::cmd_offer(p, &name, port).await,
+            Service::Open { machine, name } => svc::cmd_open(p, &machine, &name).await,
+            Service::Roster => svc::cmd_roster(p).await,
+        }
+        .map(|()| 0),
         command => other(p, command).await.map(|()| 0),
     }
+}
+
+/// These commands use the service socket of the local `mushd`.
+#[derive(clap::Subcommand)]
+enum Service {
+    /// Offer a service: streams to it go to a local TCP port. Ctrl+C stops the offer
+    Offer { name: String, port: u16 },
+    /// Open a stream to a service on a machine, with stdin and stdout
+    Open { machine: String, name: String },
+    /// The roster as JSON, as programs get it
+    Roster,
 }
 
 async fn other(p: &Place, command: Command) -> Result<()> {
@@ -666,6 +687,7 @@ async fn daemon(p: &Place, helper: Option<String>) -> Result<()> {
     tokio::spawn(certs::run(node.clone()));
     tokio::spawn(wake::run(node.clone()));
     tokio::spawn(ui::serve_daemon(node.clone()));
+    tokio::spawn(svc::serve(node.clone(), p.path(true)?));
     let result = tokio::select! {
         r = node.start().run() => r,
         r = stop_signal() => r,
