@@ -1,0 +1,72 @@
+# Builds the program for each system. It does not sign and does not publish: the release key
+# stays with the owner. Download the artifact `mush-programs`, then run scripts/publish.sh.
+name: build
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Static programs: they work on each Linux, also with an old C library.
+          - { os: ubuntu-24.04, target: x86_64-unknown-linux-musl, name: mush-linux-x86_64, musl: true }
+          # A Raspberry Pi with a 64-bit system, and other ARM servers.
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, name: mush-linux-aarch64, musl: true }
+          - { os: macos-15, target: aarch64-apple-darwin, name: mush-macos-aarch64 }
+          - { os: macos-15, target: x86_64-apple-darwin, name: mush-macos-x86_64 }
+          - { os: windows-2025, target: x86_64-pc-windows-msvc, name: mush-windows-x86_64.exe }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: The pages of the portal
+        working-directory: web
+        run: npm ci && npm run build
+      - name: musl tools
+        if: matrix.musl
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - run: rustup target add ${{ matrix.target }}
+      - name: Build
+        run: cargo build --release --locked -p mush --target ${{ matrix.target }}
+      - name: Name the program
+        shell: bash
+        run: |
+          mkdir out
+          src=target/${{ matrix.target }}/release/mush
+          [ -f "$src.exe" ] && src="$src.exe"
+          cp "$src" "out/${{ matrix.name }}"
+      - name: Check that a static program has no dynamic parts
+        if: matrix.musl
+        shell: bash
+        run: |
+          info=$(file "out/${{ matrix.name }}")
+          echo "$info"
+          case "$info" in *"static"*) ;; *) echo "not static"; exit 1 ;; esac
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: out/${{ matrix.name }}
+
+  all:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: programs
+          merge-multiple: true
+      - run: ls -l programs && (cd programs && sha256sum mush-*)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mush-programs
+          path: programs/
