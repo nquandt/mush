@@ -96,6 +96,13 @@ impl Net {
 }
 
 impl Net {
+    /// Gives a new endpoint the relays of the settings.
+    pub async fn use_relays(&self, ep: &Endpoint, roster: &mush_core::Roster) {
+        if matches!(self, Net::Internet) {
+            crate::relays::Plan::of(roster).apply(ep, None).await;
+        }
+    }
+
     /// An endpoint with a new key, for sessions. It does not publish its address.
     pub async fn bind_temporary(&self) -> Result<Endpoint> {
         use iroh::address_lookup::{DnsAddressLookup, PkarrResolver};
@@ -174,6 +181,8 @@ struct Inner {
     /// An endpoint with a temporary key, for sessions to this machine. iroh cannot dial its own
     /// endpoint, and the portal of this mushd also opens shells here.
     local: OnceCell<Endpoint>,
+    /// The relays in use, from the settings. `None` before the first change.
+    relays: Mutex<Option<crate::relays::Plan>>,
 }
 
 #[derive(Clone)]
@@ -238,6 +247,7 @@ impl Node {
             start: Instant::now(),
             synced: AtomicBool::new(false),
             local: OnceCell::new(),
+            relays: Mutex::new(None),
         })))
     }
 
@@ -1150,7 +1160,29 @@ impl Node {
         t.0.spawn(self.clone().tell_presence());
         t.0.spawn(self.clone().keep_meeting());
         t.0.spawn(self.clone().quiet_relays());
+        t.0.spawn(self.clone().keep_relays());
         t
+    }
+
+    /// Uses the relays of the settings, and changes them when the settings change.
+    async fn keep_relays(self) {
+        if !matches!(self.0.net, Net::Internet) {
+            return;
+        }
+        loop {
+            let changed = self.changed();
+            let plan = crate::relays::Plan::of(&self.roster());
+            let old = self.0.relays.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            if old.as_ref() != Some(&plan) {
+                plan.apply(&self.0.ep, old.as_ref()).await;
+                *self.0.relays.lock().unwrap_or_else(|e| e.into_inner()) = Some(plan);
+            }
+            changed.await;
+        }
+    }
+
+    fn public_relays(&self) -> bool {
+        self.0.relays.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_none_or(|p| p.public)
     }
 
     /// The number of machines in the mesh, at least 1.
@@ -1284,6 +1316,10 @@ impl Node {
         let (mut quiet_since, mut good, mut bad) = (None::<Instant>, 0, 0);
         loop {
             tick.tick().await;
+            if !self.public_relays() {
+                (quiet_since, good, bad) = (None, 0, 0);
+                continue;
+            }
             let now = home(status.get());
             (good, bad) = if now.is_some() {
                 (good + 1, 0)

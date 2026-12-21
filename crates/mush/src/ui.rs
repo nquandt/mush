@@ -118,6 +118,7 @@ pub async fn run(p: &Place, port: Option<u16>, open: bool, remote: Option<Remote
     node.reach(3).await;
     let work = node.start();
     let ep = node.net().bind_temporary().await?;
+    node.net().use_relays(&ep, &node.roster()).await;
     let listener = match TcpListener::bind(("127.0.0.1", port.unwrap_or(DEFAULT_PORT))).await {
         Ok(l) => l,
         Err(_) if port.is_none() => TcpListener::bind(("127.0.0.1", 0)).await?,

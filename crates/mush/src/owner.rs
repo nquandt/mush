@@ -699,6 +699,21 @@ pub async fn set(node: &Node, name: &str, value: &str) -> Result<()> {
             policy::Rule::parse(value).map_err(|e| anyhow::anyhow!(e))?;
         }
     }
+    let mut shown = value.to_string();
+    if let Some(label) = name.strip_prefix("relay.") {
+        if label == "public" {
+            if !matches!(value, "" | "on" | "off") {
+                bail!("relay.public is on or off");
+            }
+        } else if !mush_core::statement::good_name(label) {
+            bail!("the label of a relay has only a-z, 0-9 and -, for example relay.home");
+        } else if !value.is_empty() {
+            let c = mush_net::relays::parse(value).map_err(|e| anyhow::anyhow!(e))?;
+            if c.auth_token.is_some() {
+                shown = format!("{} with a token", c.url);
+            }
+        }
+    }
     node.reach(3).await;
     node.sign(Kind::Setting {
         name: name.into(),
@@ -707,9 +722,9 @@ pub async fn set(node: &Node, name: &str, value: &str) -> Result<()> {
     if value.is_empty() {
         println!("Removed {name}.");
     } else {
-        match value.char_indices().nth(60) {
-            Some((end, _)) => println!("Set {name} to {}... ({} characters).", &value[..end], value.len()),
-            None => println!("Set {name} to {value}."),
+        match shown.char_indices().nth(60) {
+            Some((end, _)) => println!("Set {name} to {}... ({} characters).", &shown[..end], shown.len()),
+            None => println!("Set {name} to {shown}."),
         }
     }
     share(node).await;

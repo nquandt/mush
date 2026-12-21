@@ -115,8 +115,10 @@ impl Dialer {
             .filter_map(|(b, _)| Presence::parse(b, roster.mesh))
             .map(|p| (p.key, p))
             .collect();
+        let ep = net.bind_temporary().await?;
+        net.use_relays(&ep, &roster).await;
         Ok(Dialer {
-            ep: net.bind_temporary().await?,
+            ep,
             me: f.key,
             roster,
             heard,

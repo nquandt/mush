@@ -7,6 +7,7 @@ pub mod fwd;
 pub mod meeting;
 pub mod node;
 pub mod recover;
+pub mod relays;
 pub mod session;
 pub mod wire;
 
