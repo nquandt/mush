@@ -10,14 +10,22 @@ export function SignIn({ hello }: { hello: Hello }) {
   const [adding, setAdding] = useState(hello.passkeys.length === 0);
   const [name, setName] = useState('');
   const [request, setRequest] = useState<Request | null>(null);
+  // The browser used a passkey that the roster does not have now: it was removed.
+  const [removed, setRemoved] = useState(false);
 
   const run = async (work: () => Promise<void>) => {
     setBusy(true);
     setError(null);
+    setRemoved(false);
     try {
       await work();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      const text = e instanceof Error ? e.message : String(e);
+      if (/not in the roster/.test(text)) {
+        setRemoved(true);
+      } else {
+        setError(text);
+      }
     } finally {
       setBusy(false);
     }
@@ -101,6 +109,18 @@ export function SignIn({ hello }: { hello: Hello }) {
               <button type="button" className="btn btn-primary" onClick={() => location.reload()}>Load the page again</button>
             </div>
           </>
+        )}
+
+        {removed && !adding && (
+          <div role="alert">
+            <p className="error-text">The mesh does not accept this passkey. Someone removed it from the roster.</p>
+            <p className="muted-p">Remove it from your browser or your password manager. Then make a new passkey for this browser.</p>
+            <div className="row-gap">
+              <button type="button" className="btn btn-primary" onClick={() => { setRemoved(false); setAdding(true); }}>
+                Make a new passkey
+              </button>
+            </div>
+          </div>
         )}
 
         {error && <p role="alert" className="error-text">{error}</p>}

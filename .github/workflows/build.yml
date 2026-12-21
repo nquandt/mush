@@ -25,8 +25,8 @@ jobs:
           - { os: windows-2025, target: x86_64-pc-windows-msvc, name: mush-windows-x86_64.exe }
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
       - name: The pages of the portal
@@ -52,7 +52,7 @@ jobs:
           info=$(file "out/${{ matrix.name }}")
           echo "$info"
           case "$info" in *"static"*) ;; *) echo "not static"; exit 1 ;; esac
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: ${{ matrix.name }}
           path: out/${{ matrix.name }}
@@ -61,12 +61,12 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v5
         with:
           path: programs
           merge-multiple: true
       - run: ls -l programs && (cd programs && sha256sum mush-*)
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: mush-programs
           path: programs/
