@@ -127,7 +127,7 @@ impl Request {
         let bytes = URL_SAFE_NO_PAD.decode(text.trim().strip_prefix(REQUEST)?).ok()?;
         let r: Request = postcard::from_bytes(&bytes).ok()?;
         VerifyingKey::from_sec1_bytes(&r.public).ok()?;
-        (!r.id.is_empty() && r.id.len() <= 255).then_some(r)
+        (!r.id.is_empty() && r.id.len() <= 255 && crate::statement::good_name(&r.name)).then_some(r)
     }
 
     /// The check code that both screens show.

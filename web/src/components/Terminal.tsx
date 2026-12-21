@@ -3,7 +3,7 @@ import { Terminal as XTerm } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
 import { Plug, RotateCcw, Unplug } from 'lucide-react';
-import { termUrl } from '../api';
+import { openTerm } from '../api';
 import type { Machine, Who } from '../types';
 import { useStore } from '../store';
 import { WhoPicker } from './ui';
@@ -61,14 +61,17 @@ export default function Terminal({ machine, initialWho, autoStart = true }: {
     setConnectedAs(as);
     setStatus('connecting');
     setEnd(null);
-    const ws = new WebSocket(termUrl(machine.key, term.cols || 80, term.rows || 24, as));
-    ws.binaryType = 'arraybuffer';
-    wsRef.current = ws;
     const enc = new TextEncoder();
     let finished = false;
+    let cancelled = false;
+    let ws: WebSocket | null = null;
 
-    ws.onopen = () => { setStatus('open'); term.focus(); };
-    ws.onmessage = (ev) => {
+    const attach = (sock: WebSocket) => {
+    ws = sock;
+    sock.binaryType = 'arraybuffer';
+    wsRef.current = sock;
+    sock.onopen = () => { setStatus('open'); term.focus(); };
+    sock.onmessage = (ev) => {
       if (typeof ev.data === 'string') {
         try {
           const msg = JSON.parse(ev.data) as { exit?: number; error?: string };
@@ -88,22 +91,31 @@ export default function Terminal({ machine, initialWho, autoStart = true }: {
       }
       term.write(new Uint8Array(ev.data as ArrayBuffer));
     };
-    ws.onclose = () => {
+    sock.onclose = () => {
       setStatus('ended');
       if (!finished) setEnd('The connection closed.');
     };
-    ws.onerror = () => { if (!finished) setEnd('The connection failed.'); };
+    sock.onerror = () => { if (!finished) setEnd('The connection failed.'); };
 
-    const send = (d: string) => { if (ws.readyState === WebSocket.OPEN) ws.send(enc.encode(d)); };
+    };
+
+    openTerm(machine.key, term.cols || 80, term.rows || 24, as)
+      .then((sock) => { if (cancelled) sock.close(); else attach(sock); })
+      .catch((e: unknown) => {
+        setStatus('ended');
+        setEnd(`The shell did not start: ${e instanceof Error ? e.message : String(e)}`);
+      });
+
+    const open = () => (ws && ws.readyState === WebSocket.OPEN ? ws : null);
+    const send = (d: string) => { open()?.send(enc.encode(d)); };
     const d1 = term.onData(send);
     const d2 = term.onBinary((d) => {
-      if (ws.readyState !== WebSocket.OPEN) return;
       const b = new Uint8Array(d.length);
       for (let i = 0; i < d.length; i++) b[i] = d.charCodeAt(i) & 0xff;
-      ws.send(b);
+      open()?.send(b);
     });
     const d3 = term.onResize(({ cols, rows }) => {
-      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ cols, rows }));
+      open()?.send(JSON.stringify({ cols, rows }));
     });
     const ro = new ResizeObserver(() => { try { fit.fit(); } catch { /* hidden */ } });
     ro.observe(box.current);
@@ -117,8 +129,8 @@ export default function Terminal({ machine, initialWho, autoStart = true }: {
     return () => {
       ro.disconnect(); mo.disconnect();
       d1.dispose(); d2.dispose(); d3.dispose();
-      ws.onclose = null;
-      ws.close();
+      cancelled = true;
+      if (ws) { ws.onclose = null; ws.close(); }
       wsRef.current = null;
       term.dispose();
     };

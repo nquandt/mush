@@ -10,6 +10,8 @@ import { RunPage } from './pages/Run';
 import { FilesPage } from './pages/Files';
 import { TrustPage } from './pages/Trust';
 import { ReleasesPage } from './pages/Releases';
+import { SignIn } from './components/SignIn';
+import { forget, grant, passkeyHello } from './passkey';
 
 const NAV = [
   { id: 'machines', label: 'Machines', icon: Server, href: '#/machines' },
@@ -61,6 +63,19 @@ function Nav({ route, onPick }: { route: Route; onPick?: () => void }) {
 function Identity() {
   const { state } = useStore();
   if (!state) return null;
+  if (state.me.passkey) {
+    const until = state.until ? new Date(state.until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : null;
+    return (
+      <div className="identity">
+        This browser: <strong>{state.me.name}</strong><br />
+        Rights: {state.me.caps.map((c) => (c === 'root' ? 'root (with a new tap)' : c)).join(', ') || 'none'}<br />
+        {until && <>Session until {until}<br /></>}
+        {state.served_by && <>Served by {state.served_by}<br /></>}
+        <button type="button" className="btn btn-sm btn-ghost"
+          onClick={() => { forget().finally(() => location.reload()); }}>Sign out</button>
+      </div>
+    );
+  }
   return (
     <div className="identity">
       This device: <strong>{state.me.name}</strong><br />
@@ -116,6 +131,8 @@ export default function App() {
     document.title = `${TITLES[route.page]} · mush`;
   }, [route.page]);
 
+  const hello = passkeyHello();
+  if (hello && (unauthorized || !grant())) return <SignIn hello={hello} />;
   if (unauthorized) return <Unauthorized />;
 
   const version = state ? `mush ${state.version}` : 'mush';

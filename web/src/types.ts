@@ -5,7 +5,10 @@ export type Cap = 'view' | 'user' | 'root' | 'manage';
 export interface State {
   version: string;
   mesh: { name: string; id: string };
-  me: { key: string; name: string; caps: Cap[] };
+  me: { key: string | null; name: string; caps: Cap[]; passkey?: boolean };
+  /** The portal in mushd: the machine that serves the page, and the end of the session. */
+  served_by?: string | null;
+  until?: number;
 }
 
 export type MachineState = 'new' | 'ok' | 'hold';

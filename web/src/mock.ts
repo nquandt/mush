@@ -43,7 +43,7 @@ let machines: Machine[] = [
 ];
 
 const controllers: Controller[] = [
-  { key: state.me.key, name: 'laptop', caps: ['view', 'user', 'root', 'manage'], removed: false, me: true },
+  { key: state.me.key ?? hex(2), name: 'laptop', caps: ['view', 'user', 'root', 'manage'], removed: false, me: true },
   { key: hex(3), name: 'win-desk', caps: ['view', 'user', 'root'], removed: false, me: false },
   { key: hex(4), name: 'phone', caps: ['view', 'user'], removed: false, me: false },
   { key: hex(5), name: 'old-tablet', caps: ['view'], removed: true, me: false },

@@ -514,12 +514,19 @@ pub fn cap_names(c: Caps) -> Vec<&'static str> {
 async fn state(State(app): State<Shared>) -> Json<Value> {
     let r = app.node.roster();
     if let Some(b) = browser::current() {
-        let name = r.passkeys.get(&b.grant.grant.passkey).map(|p| p.name.clone());
+        let p = r.passkeys.get(&b.grant.grant.passkey);
+        let name = p.map(|p| p.name.clone());
+        // `root` is never a right of the session: the passkey signs each root order itself.
+        let caps = if r.passkey_caps(&b.grant.grant.passkey).has(Caps::ROOT) {
+            b.caps.with(Caps::ROOT)
+        } else {
+            b.caps
+        };
         let here = r.machines.get(&app.node.key()).map(|m| m.name.clone());
         return Json(json!({
             "version": env!("CARGO_PKG_VERSION"),
             "mesh": { "name": r.name, "id": r.mesh.to_string() },
-            "me": { "key": null, "name": name, "caps": cap_names(b.caps), "passkey": true },
+            "me": { "key": null, "name": name, "caps": cap_names(caps), "passkey": true },
             "served_by": here,
             "until": b.grant.grant.not_after,
         }));

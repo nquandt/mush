@@ -260,9 +260,9 @@ pub fn request(node: &Node, rp: &str, origin: &str, b: &RequestBody) -> Result<V
         .filter(|p| p.len() == 65)
         .context("the passkey must use P-256 (ES256)")?
         .to_vec();
-    let name: String = b.name.trim().chars().take(60).collect();
-    if name.is_empty() {
-        anyhow::bail!("give the browser a name");
+    let name = b.name.trim().to_string();
+    if !mush_core::statement::good_name(&name) {
+        anyhow::bail!("the name of the browser can contain only a-z, 0-9 and -, and 63 characters");
     }
     let r = Request {
         id: B64.decode(&b.id)?,

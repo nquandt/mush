@@ -2,6 +2,7 @@
 import type {
   Entry, ExecResult, Invite, Listing, Machine, Releases, State, Trust, Who,
 } from './types';
+import { grant, passkeyMode, signOrders, signOut, type Need } from './passkey';
 
 const TOKEN_KEY = 'mush.token';
 
@@ -33,17 +34,36 @@ export function onUnauthorized(fn: AuthListener): () => void {
   return () => authListeners.delete(fn);
 }
 
-async function raw(path: string, init: RequestInit = {}): Promise<Response> {
+async function send(path: string, init: RequestInit, orders?: string): Promise<Response> {
   const headers = new Headers(init.headers);
   const t = token();
   if (t) headers.set('Authorization', `Bearer ${t}`);
-  let res: Response;
+  if (passkeyMode() && grant()) headers.set('x-mush-grant', grant());
+  if (orders) headers.set('x-mush-orders', orders);
   try {
-    res = await fetch(path, { ...init, headers });
+    return await fetch(path, { ...init, headers });
   } catch {
-    throw new ApiError(0, 'The portal does not answer. Is `mush ui` still running?');
+    throw new ApiError(0, passkeyMode()
+      ? 'The machine that serves this page does not answer.'
+      : 'The portal does not answer. Is `mush ui` still running?');
+  }
+}
+
+async function raw(path: string, init: RequestInit = {}): Promise<Response> {
+  let res = await send(path, init);
+  if (res.status === 428) {
+    // mushd asks for signed orders: the session key signs them, or the passkey for `root`.
+    const body = (await res.json()) as { need: Need[] };
+    let orders: string;
+    try {
+      orders = await signOrders(body.need);
+    } catch (e) {
+      throw new ApiError(428, e instanceof Error ? e.message : 'The browser did not sign.');
+    }
+    res = await send(path, init, orders);
   }
   if (res.status === 401) {
+    if (passkeyMode()) signOut();
     authListeners.forEach((fn) => fn());
     // Behind Cloudflare Access there is no token: the login is old. A new load signs in again.
     throw new ApiError(401, token() ? 'Open the portal again with `mush ui`.' : 'Your login is old. Load the page again to sign in.');
@@ -123,6 +143,21 @@ export const api = {
   releases: () => getJson<Releases>('/api/releases'),
   approve: (version: string | null) => postJson('/api/releases/approve', { version }),
 };
+
+/**
+ * Opens the WebSocket of a terminal. With a passkey, the page signs the order first, and sends
+ * the grant and the order as the first message, because a WebSocket sends no headers.
+ */
+export async function openTerm(key: string, cols: number, rows: number, who: Who): Promise<WebSocket> {
+  const url = termUrl(key, cols, rows, who);
+  if (!passkeyMode()) return new WebSocket(url);
+  const q = url.slice(url.indexOf('?'));
+  const { need } = await getJson<{ need: Need[] }>(`/api/term/need${q}`);
+  const orders = await signOrders(need);
+  const ws = new WebSocket(url);
+  ws.addEventListener('open', () => ws.send(JSON.stringify({ grant: grant(), orders })), { once: true });
+  return ws;
+}
 
 /** WebSocket URL for /api/term. The token goes in the query because a WebSocket sends no headers. */
 export function termUrl(key: string, cols: number, rows: number, who: Who): string {

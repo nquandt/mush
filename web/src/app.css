@@ -379,6 +379,12 @@ input[type='checkbox'] { width: 18px; height: 18px; margin: 0; accent-color: var
 .gate-box h1 { font-size: 22px; line-height: 30px; }
 .gate-box p { margin: 0; }
 .gate-icon { color: var(--root); }
+.wrap-pre {
+  margin: 0; padding: 10px 12px; white-space: pre-wrap; word-break: break-all; font-size: 13px;
+  background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius);
+}
+.check-code { font-size: 20px; }
+.error-text { color: var(--danger); }
 
 /* ---------- narrow ---------- */
 

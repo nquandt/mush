@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import './tokens.css';
 import './app.css';
 import { takeToken } from './api';
+import { detect } from './passkey';
 import { applyTheme } from './util';
 import App from './App';
 import { StoreProvider } from './store';
@@ -17,6 +18,8 @@ async function start() {
     const { installMock } = await import('./mock');
     installMock();
   }
+  // In mushd the page signs in with a passkey. `mush ui` uses its token.
+  await detect();
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
       <StoreProvider>
