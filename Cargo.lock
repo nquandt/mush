@@ -2326,7 +2326,7 @@ dependencies = [
 
 [[package]]
 name = "mush"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "aws-lc-rs",
@@ -2356,7 +2356,7 @@ dependencies = [
 
 [[package]]
 name = "mush-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "base64 0.22.1",
  "bip39",
@@ -2375,7 +2375,7 @@ dependencies = [
 
 [[package]]
 name = "mush-net"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -2394,7 +2394,7 @@ dependencies = [
 
 [[package]]
 name = "mush-ops"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -2413,7 +2413,7 @@ dependencies = [
 
 [[package]]
 name = "mush-platform"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "libc",
  "tokio",
