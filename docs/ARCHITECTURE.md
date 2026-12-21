@@ -590,7 +590,7 @@ A passkey is bound to one domain. A passkey made at `mush.example.com` does not 
 
 #### Reach the portal from outside
 
-mush does not select the door. The owner selects one:
+mush does not select the door. The owner selects one. [doors.md](doors.md) gives the steps for each door.
 
 | Door | What to do |
 |---|---|

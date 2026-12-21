@@ -28,12 +28,13 @@ Make the first mesh with `mush init`, and an invite with `mush invite`.
 
 ## The portal from far away
 
-`mush ui --host <name> --access-team <team> --access-aud <tag>` serves the portal behind your own Cloudflare Tunnel and Cloudflare Access. See [docs/portal-api.md](docs/portal-api.md).
+Each mushd serves the portal on `http://localhost:7120`. Sign in with a passkey. To open it from another computer, put a door in front of it: mesh names with the mesh CA, a Cloudflare Tunnel, Tailscale or your own proxy. See [docs/doors.md](docs/doors.md).
 
 ## Documents
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): the design, the security rules and the build order.
 - [docs/portal-api.md](docs/portal-api.md): the API of the portal.
+- [docs/doors.md](docs/doors.md): open the portal from other computers: mesh names, Cloudflare Tunnel, Tailscale or your own proxy.
 
 ## Build
 
