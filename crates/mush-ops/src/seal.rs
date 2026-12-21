@@ -1,7 +1,7 @@
 //! The signed request, and the encryption between a control device and a helper.
 use anyhow::{Context, Result, bail};
 use chacha20poly1305::{ChaCha20Poly1305, Key as CipherKey, KeyInit, Nonce, aead::Aead};
-use mush_core::{Id, Key, Secret};
+use mush_core::{Id, Key, Secret, passkey::SignedOrder};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::time::Duration;
 use tokio::{
@@ -32,6 +32,32 @@ pub struct Ask {
     pub key: [u8; 32],
     /// The signature of `who`, and then the request. Only the helper can read them.
     pub sealed: Vec<u8>,
+}
+
+/// The start of a request with an order from a browser (section 9.1 of the architecture). A
+/// mushd forwards it. The order has its own time and random number, so it is not bound to the
+/// `Hello` of the helper; the helper refuses a copy with its list of random numbers.
+const BROWSER: &[u8; 16] = b"mush browser v1\0";
+
+#[derive(Debug, Serialize, Deserialize)]
+struct AskOrder {
+    key: [u8; 32],
+    /// The order, and then the operation.
+    sealed: Vec<u8>,
+}
+
+/// Who asks for the session.
+#[derive(Debug)]
+pub enum Asker {
+    /// A control device signed the request.
+    Device(Key),
+    /// A passkey or its session key signed the order. The helper must check the order.
+    Browser(Box<SignedOrder>),
+}
+
+/// The hash of an operation in an order.
+pub fn op_hash(op: &Op) -> Result<[u8; 32]> {
+    Ok(*blake3::hash(&postcard::to_stdvec(op)?).as_bytes())
 }
 
 /// What the control device signs.
@@ -194,13 +220,42 @@ pub async fn ask(
     Ok((Sender { to, cipher: up }, Receiver { from, cipher: down }))
 }
 
-/// The side of the helper. It returns who signed the request. The caller must check the rights.
+/// The side of a mushd that forwards an order from a browser.
+pub async fn ask_order(
+    mut from: Reader,
+    mut to: Writer,
+    order: &SignedOrder,
+    op: &Op,
+) -> Result<(Sender, Receiver)> {
+    let hello: Hello = decode(
+        &timeout(WAIT, read_frame(&mut from))
+            .await
+            .context("the machine does not answer")??,
+    )?;
+    if hello.version != VERSION {
+        bail!("the machine uses a different session version ({})", hello.version);
+    }
+    let secret = StaticSecret::from(mush_core::keys::random::<32>());
+    let key = PublicKey::from(&secret).to_bytes();
+    let (mut up, down) = ciphers(&secret, hello.key, &hello.key, &key)?;
+    let plain = postcard::to_stdvec(&(order, postcard::to_stdvec(op)?))?;
+    if plain.len() > MAX_FRAME / 2 {
+        bail!("the command is too long");
+    }
+    let mut frame = BROWSER.to_vec();
+    frame.extend(postcard::to_stdvec(&AskOrder { key, sealed: up.seal(&plain)? })?);
+    write_frame(&mut to, &frame).await?;
+    Ok((Sender { to, cipher: up }, Receiver { from, cipher: down }))
+}
+
+/// The side of the helper. It returns who asks. The caller must check the rights, and for a
+/// browser the order.
 pub async fn answer(
     mut from: Reader,
     mut to: Writer,
     mesh: Id,
     machine: &Key,
-) -> Result<(Key, Op, Sender, Receiver)> {
+) -> Result<(Asker, Op, Sender, Receiver)> {
     let secret = StaticSecret::from(mush_core::keys::random::<32>());
     let hello = PublicKey::from(&secret).to_bytes();
     write_frame(
@@ -211,11 +266,22 @@ pub async fn answer(
         })?,
     )
     .await?;
-    let ask: Ask = decode(
-        &timeout(WAIT, read_frame(&mut from))
-            .await
-            .context("no request")??,
-    )?;
+    let frame = timeout(WAIT, read_frame(&mut from))
+        .await
+        .context("no request")??;
+    if let Some(rest) = frame.strip_prefix(BROWSER.as_slice()) {
+        let ask: AskOrder = decode(rest)?;
+        let (mut up, down) = ciphers(&secret, ask.key, &hello, &ask.key)?;
+        let (order, op): (SignedOrder, Vec<u8>) = decode(&up.open(&ask.sealed)?)?;
+        let op: Op = decode(&op)?;
+        return Ok((
+            Asker::Browser(Box::new(order)),
+            op,
+            Sender { to, cipher: down },
+            Receiver { from, cipher: up },
+        ));
+    }
+    let ask: Ask = decode(&frame)?;
     let (mut up, down) = ciphers(&secret, ask.key, &hello, &ask.key)?;
     let plain = up.open(&ask.sealed)?;
     let (signature, op) = plain.split_first_chunk::<64>().context("a wrong request")?;
@@ -226,7 +292,7 @@ pub async fn answer(
         bail!("the signature of the request is wrong");
     }
     Ok((
-        ask.who,
+        Asker::Device(ask.who),
         decode(op)?,
         Sender { to, cipher: down },
         Receiver { from, cipher: up },

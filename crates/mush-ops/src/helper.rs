@@ -4,7 +4,7 @@ use crate::{
     seal::{self, Reader, Receiver, Sender, Writer},
 };
 use anyhow::{Context, Result, bail};
-use mush_core::{Caps, Id, Key};
+use mush_core::{Caps, Id, Key, passkey::SignedOrder};
 use mush_platform::{Run, Running};
 use std::{
     fs::File,
@@ -29,15 +29,37 @@ pub trait Gate: Send + Sync {
     fn default_user(&self) -> Option<String>;
     /// Can this process start work as a different account?
     fn can_change_user(&self) -> bool;
-    fn record(&self, key: &Key, op: &Op, result: &str);
+    /// `who`: a key, or `passkey:` and the first bytes of the passkey ID.
+    fn record(&self, who: &str, op: &Op, result: &str);
+    /// Checks an order from a browser, and refuses a random number that it saw before. Gives
+    /// the passkey and the rights of the order.
+    fn order(&self, order: &SignedOrder, op: &[u8; 32]) -> Result<(Vec<u8>, Caps)> {
+        let _ = (order, op);
+        bail!("this machine does not accept orders from a browser")
+    }
+    /// The rights of a passkey now.
+    fn passkey_caps(&self, id: &[u8]) -> Result<Caps> {
+        let _ = id;
+        Ok(Caps::NONE)
+    }
     /// The command that starts `worker::run`.
     fn worker(&self) -> Vec<String>;
 }
 
 /// Does one request, from the first byte to the last one.
 pub async fn serve(gate: &dyn Gate, from: Reader, to: Writer) -> Result<()> {
-    let (key, op, tx, rx) = seal::answer(from, to, gate.mesh(), &gate.machine()).await?;
-    let allowed = gate.caps(&key).and_then(|caps| {
+    let (asker, op, tx, rx) = seal::answer(from, to, gate.mesh(), &gate.machine()).await?;
+    let rights = match asker {
+        seal::Asker::Device(k) => Ok(Rights::Device(k)),
+        seal::Asker::Browser(order) => seal::op_hash(&op)
+            .and_then(|h| gate.order(&order, &h))
+            .map(|(passkey, granted)| Rights::Browser { passkey, granted }),
+    };
+    let who = match &rights {
+        Ok(r) => r.label(),
+        Err(_) => "browser".into(),
+    };
+    let allowed = rights.as_ref().map_err(|e| anyhow::anyhow!("{e:#}")).and_then(|r| r.caps(gate)).and_then(|caps| {
         let needs = needs(gate, &op);
         if !caps.has(needs) {
             bail!("this device does not have the right `{needs}`");
@@ -52,12 +74,41 @@ pub async fn serve(gate: &dyn Gate, from: Reader, to: Writer) -> Result<()> {
         Ok(_) => "started".into(),
         Err(e) => format!("refused: {e:#}"),
     };
-    info!("{}: {}: {result}", key.short(), op.summary());
-    gate.record(&key, &op, &result);
+    info!("{who}: {}: {result}", op.summary());
+    gate.record(&who, &op, &result);
     match started {
-        Ok(Some(p)) => session(gate, &key, &op, p, tx, rx).await,
+        Ok(Some(p)) => match rights {
+            Ok(r) => session(gate, &r, &op, p, tx, rx).await,
+            Err(e) => Err(e),
+        },
         Ok(None) => finish(tx, rx, &Down::Exit(0)).await,
         Err(e) => finish(tx, rx, &Down::Failed(format!("{e:#}"))).await,
+    }
+}
+
+/// Who has the session, for the check of the rights during the session.
+enum Rights {
+    Device(Key),
+    /// The rights of the order, but never more than the passkey has now.
+    Browser { passkey: Vec<u8>, granted: Caps },
+}
+
+impl Rights {
+    fn caps(&self, gate: &dyn Gate) -> Result<Caps> {
+        match self {
+            Rights::Device(k) => gate.caps(k),
+            Rights::Browser { passkey, granted } => Ok(gate.passkey_caps(passkey)?.and(*granted)),
+        }
+    }
+
+    fn label(&self) -> String {
+        match self {
+            Rights::Device(k) => k.to_string(),
+            Rights::Browser { passkey, .. } => {
+                let hex: String = passkey.iter().take(6).map(|b| format!("{b:02x}")).collect();
+                format!("passkey:{hex}")
+            }
+        }
     }
 }
 
@@ -168,7 +219,7 @@ fn read_thread(mut f: File, make: fn(Vec<u8>) -> Down, to: mpsc::Sender<Down>) {
 
 async fn session(
     gate: &dyn Gate,
-    key: &Key,
+    rights: &Rights,
     op: &Op,
     p: Running,
     mut tx: Sender,
@@ -250,12 +301,12 @@ async fn session(
             _ = tokio::time::sleep_until(last), if exit_code.is_some() => break,
             _ = alive.tick() => {
                 tx.send(&Down::Alive).await?;
-                if !gate.caps(key).is_ok_and(|c| c.has(needs(gate, op))) {
-                    bail!("{} lost its rights during a session", key.short());
+                if !rights.caps(gate).is_ok_and(|c| c.has(needs(gate, op))) {
+                    bail!("{} lost its rights during a session", rights.label());
                 }
             }
             _ = &mut reader => {
-                debug!("{} closed the session", key.short());
+                debug!("{} closed the session", rights.label());
                 return Ok(());
             }
         }

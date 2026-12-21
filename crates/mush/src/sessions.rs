@@ -1,6 +1,9 @@
 //! The side of the machine: the helper process, and the pipe from `mushd` to it.
 use anyhow::{Context, Result, bail};
-use mush_core::{Caps, Id, Key, Store};
+use mush_core::{
+    Caps, Id, Key, Store,
+    passkey::{ORDER_WINDOW_MS, SignedOrder},
+};
 use mush_net::{Dir, Handler, Node, dir::read_roster_file, now_ms};
 use mush_ops::{
     Op,
@@ -23,7 +26,7 @@ fn worker_command() -> Vec<String> {
 }
 
 /// One line for each session: time, key, request, result.
-fn record(dir: &Path, key: &Key, op: &Op, result: &str) {
+fn record(dir: &Path, key: &str, op: &Op, result: &str) {
     let path = dir.join("activity");
     if fs::metadata(&path).is_ok_and(|m| m.len() > MAX_RECORD) {
         let _ = fs::rename(&path, dir.join("activity.old"));
@@ -41,6 +44,24 @@ fn record(dir: &Path, key: &Key, op: &Op, result: &str) {
     if let Err(e) = o.open(&path).and_then(|mut f| f.write_all(line.as_bytes())) {
         tracing::warn!("cannot write the record of sessions: {e}");
     }
+}
+
+/// The random numbers of the orders of the last minutes, with their times.
+static SEEN: std::sync::LazyLock<Mutex<std::collections::HashMap<[u8; 16], u64>>> =
+    std::sync::LazyLock::new(Mutex::default);
+
+fn order(store: &Store, machine: &Key, o: &SignedOrder, op: &[u8; 32]) -> Result<(Vec<u8>, Caps)> {
+    if store.roster().needs_update {
+        bail!("this machine needs a newer mush before it can accept a session");
+    }
+    let now = now_ms();
+    let found = o.check(store.roster(), machine, op, now)?;
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    seen.retain(|_, at| at.abs_diff(now) <= 2 * ORDER_WINDOW_MS);
+    if seen.insert(o.order.nonce, o.order.at).is_some() {
+        bail!("this order came before");
+    }
+    Ok(found)
 }
 
 fn caps(store: &Store, key: &Key) -> Result<Caps> {
@@ -72,8 +93,14 @@ impl Gate for Alone {
     fn can_change_user(&self) -> bool {
         mush_platform::can_change_user()
     }
-    fn record(&self, key: &Key, op: &Op, result: &str) {
-        record(&self.dir, key, op, result);
+    fn record(&self, who: &str, op: &Op, result: &str) {
+        record(&self.dir, who, op, result);
+    }
+    fn order(&self, o: &SignedOrder, op: &[u8; 32]) -> Result<(Vec<u8>, Caps)> {
+        order(&self.node.store(), &self.node.key(), o, op)
+    }
+    fn passkey_caps(&self, id: &[u8]) -> Result<Caps> {
+        Ok(self.node.roster().passkey_caps(id))
     }
     fn worker(&self) -> Vec<String> {
         worker_command()
@@ -208,8 +235,20 @@ impl Gate for Helper {
     fn can_change_user(&self) -> bool {
         mush_platform::can_change_user()
     }
-    fn record(&self, key: &Key, op: &Op, result: &str) {
-        record(self.dir.path(), key, op, result);
+    fn record(&self, who: &str, op: &Op, result: &str) {
+        record(self.dir.path(), who, op, result);
+    }
+    fn order(&self, o: &SignedOrder, op: &[u8; 32]) -> Result<(Vec<u8>, Caps)> {
+        if let Err(e) = self.update() {
+            tracing::warn!("the helper uses its last roster: {e:#}");
+        }
+        order(&self.store.lock().unwrap_or_else(|e| e.into_inner()), &self.config.machine, o, op)
+    }
+    fn passkey_caps(&self, id: &[u8]) -> Result<Caps> {
+        if let Err(e) = self.update() {
+            tracing::warn!("the helper uses its last roster: {e:#}");
+        }
+        Ok(self.store.lock().unwrap_or_else(|e| e.into_inner()).roster().passkey_caps(id))
     }
     fn worker(&self) -> Vec<String> {
         worker_command()

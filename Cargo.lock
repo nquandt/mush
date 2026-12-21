@@ -2396,12 +2396,15 @@ name = "mush-ops"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "blake3",
  "chacha20poly1305",
  "mush-core",
  "mush-platform",
+ "p256",
  "postcard",
  "serde",
+ "sha2 0.10.9",
  "tokio",
  "tracing",
  "x25519-dalek",

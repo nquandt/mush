@@ -45,7 +45,7 @@ impl Gate for Test {
     fn can_change_user(&self) -> bool {
         false
     }
-    fn record(&self, _: &Key, op: &Op, result: &str) {
+    fn record(&self, _: &str, op: &Op, result: &str) {
         self.record
             .lock()
             .unwrap()

@@ -20,6 +20,9 @@ tracing = "0.1"
 x25519-dalek = { version = "3", features = ["static_secrets"] }
 
 [dev-dependencies]
+base64 = "0.22"
+p256 = { version = "0.13", features = ["ecdsa"] }
+sha2 = "0.10"
 tokio = { version = "1", features = ["rt-multi-thread", "net"] }
 
 # Only for the tests: a worker with no test harness, because the harness writes to stdout.

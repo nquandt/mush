@@ -38,7 +38,22 @@ impl Session {
         machine: &Key,
         op: &Op,
     ) -> Result<Session> {
-        let (mut tx, mut rx) = seal::ask(from, to, me, mesh, machine, op).await?;
+        let (tx, rx) = seal::ask(from, to, me, mesh, machine, op).await?;
+        Self::started(tx, rx, op).await
+    }
+
+    /// A mushd forwards an order that a browser signed.
+    pub async fn open_order(
+        from: Reader,
+        to: Writer,
+        order: &mush_core::passkey::SignedOrder,
+        op: &Op,
+    ) -> Result<Session> {
+        let (tx, rx) = seal::ask_order(from, to, order, op).await?;
+        Self::started(tx, rx, op).await
+    }
+
+    async fn started(mut tx: Sender, mut rx: Receiver, op: &Op) -> Result<Session> {
         match rx
             .receive()
             .await
