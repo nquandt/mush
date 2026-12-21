@@ -857,6 +857,17 @@ Open in step 5: the NRPT rule on a Windows machine with the real helper (the Dro
 
 **Step 6: `forward` and `wake` work (2026-12-20).** `forward` came with step 2. For `wake`, each machine gives the MAC and the IPv4 network of each private card in its presence record. `mush wake nas` selects a machine with recent news on the same network, and its helper sends the magic packet to the broadcast address of that network and to 255.255.255.255, on ports 9 and 7. A test passed: win1 sent the packet for lin1 over the WSL network, and lin1 got 102 correct bytes. Open: a real sleeping machine on the LAN of the cluster.
 
+**Step 7 works on one computer (2026-12-20).** Each mushd serves the portal, and a browser signs in with a passkey. Tests on win1 (Windows) and lin1 (WSL), with a test authenticator in Chrome that makes real P-256 WebAuthn signatures:
+
+- **Add this browser** made a passkey and a request. `mush passkey approve` on a control device showed the same check code as the page.
+- One tap gave a session. A shell, the file list and `exec` then needed no tap. A root shell asked for a new tap with user verification, and ran as root.
+- The session stayed good after a restart of the mushd that served it, because mushd keeps no state for a browser.
+- A test door in front of win1 and lin1: after the stop of win1, the same session continued through lin1 with no new sign-in.
+- After `mush passkey rm`, the next request went back to the sign-in screen.
+- Faults that the tests found and that are now repaired: the page accepted a browser name that the roster refuses, the page hid the root shell because a session never has `root`, and a mushd could not open a session to its own machine (iroh refuses a dial to its own endpoint; a temporary endpoint now does it).
+
+Open in step 7: a real passkey on a phone and on a laptop at mush.femur.dev, with `cloudflared` on two machines, and the cluster machines on the new version.
+
 Do step 3 before you install mush on all machines. After that, each change can arrive as an update.
 
 Spikes for step 0:
