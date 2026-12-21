@@ -157,7 +157,11 @@ pub async fn install(p: &Place, o: Options) -> Result<()> {
         Some(u) => println!("A session with no account name runs as \"{u}\"."),
         None => println!("A session with no account name needs the right `root`."),
     }
-    println!("The services run. Remove them with `sudo mush uninstall`.");
+    if cfg!(windows) {
+        println!("The services run. Remove them with `mush uninstall`, as administrator.");
+    } else {
+        println!("The services run. Remove them with `sudo mush uninstall`.");
+    }
     Ok(())
 }
 
