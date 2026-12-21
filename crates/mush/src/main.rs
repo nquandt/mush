@@ -671,6 +671,8 @@ async fn daemon(p: &Place, helper: Option<String>) -> Result<()> {
         Some(socket) => sessions::through(socket.clone()),
         None => sessions::alone(&node, &p.path(true)?),
     });
+    // Without a helper, this daemon does not update itself.
+    node.set_manual(helper.is_none());
     if let Some(socket) = &helper {
         tokio::spawn(update::run_daemon(
             node.clone(),

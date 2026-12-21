@@ -104,6 +104,10 @@ pub struct Presence {
     /// The networks of the machine, for Wake-on-LAN. It comes after `tls`.
     #[serde(skip)]
     pub lan: Vec<Lan>,
+    /// True when this mushd does not update itself (no helper, for example a test daemon).
+    /// The rollout of a release does not wait for it. It comes after `lan`.
+    #[serde(skip)]
+    pub manual: bool,
 }
 
 /// A network card of a machine with an IPv4 network.
@@ -138,11 +142,14 @@ const SIGN: &[u8] = b"mush presence v1\0";
 impl Presence {
     pub fn sign(&self, secret: &Secret) -> Result<Vec<u8>> {
         let mut bytes = postcard::to_stdvec(self)?;
-        if !self.tls.is_empty() || !self.lan.is_empty() {
+        if !self.tls.is_empty() || !self.lan.is_empty() || self.manual {
             bytes.extend(postcard::to_stdvec(&self.tls)?);
         }
-        if !self.lan.is_empty() {
+        if !self.lan.is_empty() || self.manual {
             bytes.extend(postcard::to_stdvec(&self.lan)?);
+        }
+        if self.manual {
+            bytes.extend(postcard::to_stdvec(&self.manual)?);
         }
         let signature = secret.sign(&[SIGN, &bytes].concat());
         bytes.extend_from_slice(&signature);
@@ -157,8 +164,11 @@ impl Presence {
         // A newer version can add more fields after these.
         if let Ok((tls, rest)) = postcard::take_from_bytes::<Vec<u8>>(rest) {
             p.tls = tls;
-            if let Ok((lan, _)) = postcard::take_from_bytes::<Vec<Lan>>(rest) {
+            if let Ok((lan, rest)) = postcard::take_from_bytes::<Vec<Lan>>(rest) {
                 p.lan = lan;
+                if let Ok((manual, _)) = postcard::take_from_bytes::<bool>(rest) {
+                    p.manual = manual;
+                }
             }
         }
         (p.mesh == mesh && p.key.verify(&[SIGN, body].concat(), signature)).then_some(p)
@@ -230,6 +240,7 @@ mod tests {
             addrs: vec![],
             tls: vec![],
             lan: vec![],
+            manual: false,
         };
         let plain = p.sign(&secret).unwrap();
         assert_eq!(Presence::parse(&plain, mesh), Some(p.clone()));
@@ -256,6 +267,14 @@ mod tests {
             Presence::parse(&p.sign(&secret).unwrap(), mesh),
             Some(p.clone())
         );
+        // A daemon that does not update itself, with no networks and no TLS key.
+        p.lan = vec![];
+        p.manual = true;
+        assert_eq!(
+            Presence::parse(&p.sign(&secret).unwrap(), mesh),
+            Some(p.clone())
+        );
+        p.manual = false;
         // A changed key makes the signature wrong.
         let mut bad = bytes.clone();
         bad[body.len() - 1] ^= 1;

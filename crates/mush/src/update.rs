@@ -176,7 +176,8 @@ impl DaemonFiles {
     }
 }
 
-/// True when all machines before this one in the order have `version`, or are silent.
+/// True when all machines before this one in the order have `version`, are silent, or do not
+/// update themselves (a daemon with no helper).
 /// Machines with the tag `test` are first. A machine that failed stays on its old version,
 /// so all machines after it wait: that stops a bad release.
 fn my_turn(node: &Node, version: &str) -> bool {
@@ -196,7 +197,8 @@ fn my_turn(node: &Node, version: &str) -> bool {
             return true;
         }
         let Some(h) = heard.get(k) else { continue };
-        if now.saturating_sub(h.at) < SILENT_MS
+        if !h.presence.manual
+            && now.saturating_sub(h.at) < SILENT_MS
             && compare(&h.presence.version, version) == Ordering::Less
         {
             return false;

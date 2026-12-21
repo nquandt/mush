@@ -158,6 +158,7 @@ struct State {
     tls: Vec<u8>,
     /// The networks that the presence record gives.
     lan: Vec<crate::wire::Lan>,
+    manual: bool,
     /// The TLS key or the networks changed. The next presence record goes out soon.
     news: bool,
     /// A port of the mesh, and the local port that gets its connections.
@@ -231,6 +232,7 @@ impl Node {
             forward: HashMap::new(),
             tls: Vec::new(),
             lan: Vec::new(),
+            manual: false,
             news: false,
             local_ports: HashMap::new(),
         };
@@ -315,6 +317,15 @@ impl Node {
         let mut st = self.state();
         if st.lan != lan {
             st.lan = lan;
+            st.news = true;
+        }
+    }
+
+    /// Tells the other machines that this mushd does not update itself.
+    pub fn set_manual(&self, manual: bool) {
+        let mut st = self.state();
+        if st.manual != manual {
+            st.manual = manual;
             st.news = true;
         }
     }
@@ -566,6 +577,7 @@ impl Node {
             addrs: self.0.ep.addr().addrs.into_iter().take(8).collect(),
             tls: st.tls.clone(),
             lan: st.lan.clone(),
+            manual: st.manual,
         };
         let bytes = presence.sign(&self.0.me)?;
         st.heard.insert(
