@@ -308,6 +308,10 @@ pub async fn run_helper(dir: Dir, socket: &str) -> Result<()> {
         store: Mutex::new(store),
     });
     tokio::spawn(crate::update::watch(files.clone()));
+    #[cfg(unix)]
+    if let Err(e) = svc_folder(socket, &daemon) {
+        tracing::warn!("no folder for the service socket: {e:#}");
+    }
     {
         let gate = gate.clone();
         tokio::spawn(crate::resolver::keep(move || {
@@ -420,4 +424,24 @@ pub mod ipc {
             new(Box::new(r), Box::new(w));
         }
     }
+}
+
+/// The folder `svc` next to the socket of the helper, for the service socket of `mushd`
+/// (`svc.sock`). `mushd` has no right to write in the folder of the helper, and the folder is
+/// gone after a restart of the computer. Owner: the account of `mushd`. Mode 0750.
+#[cfg(unix)]
+fn svc_folder(socket: &str, daemon: &Path) -> Result<()> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt, chown};
+    let parent = Path::new(socket)
+        .parent()
+        .context("the socket has no folder")?;
+    let d = parent.join("svc");
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o750)
+        .create(&d)?;
+    let m = std::fs::metadata(daemon).context("the folder of mushd is missing")?;
+    chown(&d, Some(m.uid()), Some(m.gid()))?;
+    std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o750))?;
+    Ok(())
 }

@@ -6,8 +6,8 @@
 
 | | Installed machine | `mushd --dir <dir>` |
 |---|---|---|
-| Linux | `/run/mush/svc.sock` | `<dir>/svc.sock` |
-| macOS | `/var/run/mush/svc.sock` | `<dir>/svc.sock` |
+| Linux | `/run/mush/svc/svc.sock` | `<dir>/svc.sock` |
+| macOS | `/var/run/mush/svc/svc.sock` | `<dir>/svc.sock` |
 | Windows | `\\.\pipe\mush-svc` | `\\.\pipe\mush-svc-<first 12 hex of the machine key>` |
 
 On Linux and macOS, only root and the group of `mushd` can connect. Add the account of your program to the group `mush` (`_mush` on macOS). On Windows, SYSTEM, administrators and services can connect.

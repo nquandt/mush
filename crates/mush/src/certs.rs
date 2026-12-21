@@ -423,6 +423,7 @@ mod store {
     use std::path::Path;
 
     /// The name of the certificate in the store of the system.
+    #[cfg(any(windows, target_os = "macos"))]
     fn label(mesh: &str) -> String {
         format!("mush {mesh} CA")
     }

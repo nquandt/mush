@@ -36,9 +36,11 @@ pub fn path(dir: &Path, key: &Key) -> String {
     {
         let _ = key;
         if installed {
+            // The helper makes this folder for `mushd` (`sessions::svc_folder`).
             let helper = crate::install::layout().socket;
             return Path::new(&helper)
-                .with_file_name("svc.sock")
+                .with_file_name("svc")
+                .join("svc.sock")
                 .display()
                 .to_string();
         }
