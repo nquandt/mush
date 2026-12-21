@@ -1,9 +1,9 @@
 #!/bin/sh
 # Installs mush on Linux or macOS, and adds this computer to a mesh.
 #
-#   curl -fsSL https://github.com/nquandt/mush/releases/latest/download/install.sh | sudo sh -s -- <invite> [--name NAME] [--user USER]
+#   curl -fsSL https://github.com/nquandt/mush/releases/latest/download/install.sh | sudo sh -s -- <invite> [--lite] [--name NAME] [--user USER]
 #
-# The arguments go to `mush install`. Without an invite, the script only installs the program.
+# --lite installs mush-lite: no portal, no private names and no mailbox. The other arguments go to `mush install`. Without an invite, the script only installs the program.
 set -eu
 
 URL=${MUSH_URL:-https://github.com/nquandt/mush/releases}
@@ -17,6 +17,12 @@ at() {
 }
 
 fail() { echo "mush: $*" >&2; exit 1; }
+
+build=""
+for a do
+    shift
+    if [ "$a" = --lite ]; then build="lite-"; else set -- "$@" "$a"; fi
+done
 
 case $(uname -s) in
     Linux) os=linux ;;
@@ -43,8 +49,8 @@ trap 'rm -f "$tmp/mush" "$tmp/latest" "$tmp/SHA256SUMS"; rmdir "$tmp"' EXIT
 
 get "$(at latest)" "$tmp/latest" || fail "cannot reach $URL"
 version=$(tr -d ' \r\n' <"$tmp/latest")
-file="mush-$os-$arch"
-echo "mush $version for $os $arch"
+file="mush-$build$os-$arch"
+echo "mush ${build}$version for $os $arch"
 get "$(at "$version" "$file")" "$tmp/mush" || fail "no file $file in release $version"
 get "$(at "$version" SHA256SUMS)" "$tmp/SHA256SUMS"
 

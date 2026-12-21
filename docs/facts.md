@@ -29,9 +29,23 @@ The facts use the same path as the presence records (ARCHITECTURE.md, section 5.
 - A new record goes to all neighbors. A neighbor passes on only records that are new to it.
 - When two machines connect, each gives its own record to the other and asks for all records.
 
-A machine sends these messages only to a neighbor whose presence record says version 0.1.3 or newer. An older version does not know the messages. It would only close that one stream, but the check keeps its log clean.
+A machine sends these messages only to a neighbor whose presence record has the capability `facts` (see below). An older version does not know the messages. It would only close that one stream, but the check keeps its log clean.
 
 Each machine keeps the records in the file `facts` in its folder. It accepts a record only from a member of the mesh, with a correct signature, and with a higher number than the record that it has. A removed machine is not shown.
+
+## Capabilities
+
+From 0.1.3, the presence record also has a list of what the `mushd` can do. A program ignores a name that it does not know. The list is in `mush_net::wire::caps`:
+
+| Name | Meaning |
+|---|---|
+| `facts` | It sends and reads facts records. |
+| `worker` | It runs shells, commands and file operations. |
+| `helper` | It has a helper with admin rights: root sessions, power, wake and updates. |
+| `portal` | It serves the portal. |
+| `names` | Private names, the mesh CA and port forward. |
+
+The portal shows the list as **Can do** in the detail of a machine. It disables the root shell for a machine without `helper`. A machine before 0.1.3 sends no list, and the portal then shows all actions. Later, the builds mush-lite and mush-full send different lists.
 
 ## Where you see the facts
 
@@ -46,4 +60,4 @@ The facts come from the machine. They are correct when the machine sent them. A 
 
 - The record is the opinion of the machine about itself. A machine that a stranger controls can send false facts. The signature shows only which machine sent them.
 - 15 minutes is a long time for memory and load. The facts are an inventory, not a monitor.
-- Later: the capabilities of a machine in its presence record (for example `facts`, `worker`, `portal`), and the facts of `mush-leaf` boards.
+- Later: the facts of `mush-leaf` boards.

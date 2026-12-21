@@ -140,6 +140,11 @@ export function bytes(n: number): string {
   return `${v < 10 ? v.toFixed(1) : Math.round(v)} ${u[i]}`;
 }
 
+/** True if the machine can do `cap`. A machine before 0.1.3 sends no list: then the answer is true. */
+export function can(m: Machine, cap: string): boolean {
+  return m.caps.length === 0 || m.caps.includes(cap);
+}
+
 /** "6 cores, 32 GB" for the machine list. */
 export function hardware(f: Facts | null): string | null {
   if (!f) return null;

@@ -627,6 +627,8 @@ struct MachineView {
     checked: bool,
     /// The last facts record: the hardware and the system. None before version 0.1.3.
     facts: Option<serde_json::Value>,
+    /// What the machine can do. Empty before version 0.1.3.
+    caps: Vec<String>,
 }
 
 /// The facts record for the page. The mesh and the key are elsewhere in the view.
@@ -740,6 +742,7 @@ async fn machines(
                 version: h.map(|h| h.presence.version.clone()),
                 checked: !q.quick || known,
                 facts: facts.get(k).map(|h| facts_view(&h.facts)),
+                caps: h.map(|h| h.presence.caps.clone()).unwrap_or_default(),
             })
         })
         .collect();

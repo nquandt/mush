@@ -3,7 +3,7 @@ import { ArrowUpRight, FolderOpen, Pencil, Play, ShieldAlert, Tag, TerminalSquar
 import { api } from '../api';
 import { useStore } from '../store';
 import type { Facts, Machine, Who } from '../types';
-import { ago, bytes, go, osLabel, pathOf, upFor } from '../util';
+import { ago, bytes, can as machineCan, go, osLabel, pathOf, upFor } from '../util';
 import { ConfirmDialog, PathBadge, PromptDialog, StateBadge } from './ui';
 import { LazyTerminal } from './LazyTerminal';
 
@@ -136,7 +136,12 @@ export function MachineDetail({ machine, panel, initialShell }: { machine: Machi
         <dt>Tags</dt><dd>{machine.tags.length ? machine.tags.join(', ') : 'None'}</dd>
         <dt>Last contact</dt><dd>{ago(machine.heard)}</dd>
         <dt>State</dt><dd>{machine.state === 'ok' ? 'Confirmed' : machine.state === 'new' ? 'Waits for you to confirm' : 'On hold'}</dd>
+        {machine.caps.length > 0 && <><dt>Can do</dt><dd>{machine.caps.join(', ')}</dd></>}
       </dl>
+
+      {!machineCan(machine, 'helper') && (
+        <p className="note">This mushd runs with no helper. It has no root shell, and it does not update itself.</p>
+      )}
 
       {machine.facts ? <Hardware facts={machine.facts} /> : (
         <p className="muted-small">No hardware facts yet. A machine sends them from version 0.1.3.</p>
@@ -151,7 +156,7 @@ export function MachineDetail({ machine, panel, initialShell }: { machine: Machi
           onClick={() => openShell({})}>
           <TerminalSquare size={16} aria-hidden />Open a shell
         </button>
-        <button type="button" className="btn btn-root" disabled={!usable || !can('root')}
+        <button type="button" className="btn btn-root" disabled={!usable || !can('root') || !machineCan(machine, 'helper')}
           onClick={() => setDialog('root')}>
           <ShieldAlert size={16} aria-hidden />Root shell
         </button>

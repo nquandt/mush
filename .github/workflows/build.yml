@@ -41,32 +41,46 @@ jobs:
       - run: rustup target add ${{ matrix.target }}
       - name: Build
         if: ${{ !matrix.cross }}
-        run: cargo build --release --locked -p mush --target ${{ matrix.target }}
+        shell: bash
+        run: |
+          cargo build --release --locked -p mush --target ${{ matrix.target }}
+          mkdir -p full && cp target/${{ matrix.target }}/release/mush* full/
+          cargo build --release --locked -p mush --target ${{ matrix.target }} --no-default-features
       - uses: taiki-e/install-action@v2
         if: matrix.cross
         with:
           tool: cross
       - name: Build in a container
         if: matrix.cross
-        run: cross build --release --locked -p mush --target ${{ matrix.target }}
+        run: |
+          cross build --release --locked -p mush --target ${{ matrix.target }}
+          mkdir -p full && cp target/${{ matrix.target }}/release/mush* full/
+          cross build --release --locked -p mush --target ${{ matrix.target }} --no-default-features
       - name: Name the program
         shell: bash
         run: |
+          # mush-full is mush-<os>-<cpu>, and mush-lite is mush-lite-<os>-<cpu>.
           mkdir out
-          src=target/${{ matrix.target }}/release/mush
-          [ -f "$src.exe" ] && src="$src.exe"
-          cp "$src" "out/${{ matrix.name }}"
+          name=${{ matrix.name }}
+          lite="mush-lite-${name#mush-}"
+          ext=""
+          [ -f full/mush.exe ] && ext=.exe
+          cp "full/mush$ext" "out/$name"
+          cp "target/${{ matrix.target }}/release/mush$ext" "out/$lite"
+          ls -l out
       - name: Check that a static program has no dynamic parts
         if: matrix.musl
         shell: bash
         run: |
-          info=$(file "out/${{ matrix.name }}")
-          echo "$info"
-          case "$info" in *"static"*) ;; *) echo "not static"; exit 1 ;; esac
+          for f in out/*; do
+            info=$(file "$f")
+            echo "$info"
+            case "$info" in *"static"*) ;; *) echo "not static"; exit 1 ;; esac
+          done
       - uses: actions/upload-artifact@v6
         with:
           name: ${{ matrix.name }}
-          path: out/${{ matrix.name }}
+          path: out/
 
   all:
     needs: build

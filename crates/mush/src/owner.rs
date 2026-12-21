@@ -712,6 +712,7 @@ pub async fn set(node: &Node, name: &str, value: &str) -> Result<()> {
             policy::Rule::parse(value).map_err(|e| anyhow::anyhow!(e))?;
         }
     }
+    #[cfg(feature = "mailbox")]
     if name == crate::mailbox::SETTING && !value.is_empty() {
         crate::mailbox::parse(value)?;
     }

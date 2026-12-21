@@ -1,10 +1,13 @@
 # Installs mush on Windows, and adds this computer to a mesh. Run it in PowerShell as administrator:
 #
-#   & ([scriptblock]::Create((irm https://github.com/nquandt/mush/releases/latest/download/install.ps1))) <invite> [-Name NAME] [-User USER]
+#   & ([scriptblock]::Create((irm https://github.com/nquandt/mush/releases/latest/download/install.ps1))) <invite> [-Lite] [-Name NAME] [-User USER]
+#
+# -Lite installs mush-lite: no portal, no private names and no mailbox.
 param(
     [Parameter(Mandatory = $true, Position = 0)][string]$Invite,
     [string]$Name,
-    [string]$User
+    [string]$User,
+    [switch]$Lite
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -27,7 +30,7 @@ $arch = switch ($env:PROCESSOR_ARCHITECTURE) {
     'ARM64' { 'aarch64' }
     default { throw "This CPU is not supported: $env:PROCESSOR_ARCHITECTURE" }
 }
-$file = "mush-windows-$arch.exe"
+$file = if ($Lite) { "mush-lite-windows-$arch.exe" } else { "mush-windows-$arch.exe" }
 $version = ([string](Invoke-RestMethod (At 'latest' ''))).Trim()
 Write-Host "mush $version for windows $arch"
 

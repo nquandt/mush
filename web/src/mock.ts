@@ -27,7 +27,7 @@ function machine(i: number, m: Partial<Machine> & { name: string }): Machine {
   const key = hex(100 + i);
   return {
     key, short: key.slice(0, 10), tags: [], state: 'ok', code: 'otter-lamp-42', reachable: true,
-    path: 'direct', heard: now - 20_000, os: 'linux x86_64', version: '0.1.0', checked: true, facts: null, ...m,
+    path: 'direct', heard: now - 20_000, os: 'linux x86_64', version: '0.1.0', checked: true, facts: null, caps: ['facts', 'worker', 'helper', 'portal', 'names'], ...m,
   };
 }
 
@@ -47,7 +47,7 @@ let machines: Machine[] = [
   machine(3, { name: 'build-01', tags: ['linux', 'ci'], os: 'linux x86_64', version: '0.1.1', facts: facts('Ubuntu 24.04.1 LTS', 'AMD Ryzen 9 7950X 16-Core Processor', 16, 64, 41, 1900, 600) }),
   machine(4, { name: 'win-desk', tags: ['desk'], os: 'windows x86_64', facts: facts('Windows 11 Pro', 'AMD Ryzen 5 3600 6-Core Processor', 6, 32, 21, 930, 9, 'C:\\') }),
   machine(5, { name: 'win-media', tags: ['media'], os: 'windows x86_64', path: 'relay', state: 'hold' }),
-  machine(6, { name: 'mini-1', tags: ['mac'], os: 'macos aarch64', version: '0.1.1' }),
+  machine(6, { name: 'mini-1', tags: ['mac'], os: 'macos aarch64', version: '0.1.1', caps: ['facts', 'worker', 'portal', 'names'] }),
   machine(7, { name: 'pi-attic', tags: [], os: 'linux aarch64', state: 'new', code: 'charge-three-29' }),
   machine(8, { name: 'linux-lab', tags: ['linux'], os: 'linux x86_64', reachable: false, path: null, heard: now - 3 * DAY, version: null }),
 ];

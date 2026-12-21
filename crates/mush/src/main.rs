@@ -1,18 +1,26 @@
 //! `mush`: the CLI of the owner. `mush daemon`, or the name `mushd`: the daemon of a machine.
+#[cfg(feature = "portal")]
 mod access;
+#[cfg(feature = "portal")]
 mod browser;
+#[cfg(feature = "names")]
 mod certs;
 mod control;
+#[cfg(feature = "names")]
 mod dns;
 mod facts;
 mod install;
+#[cfg(feature = "mailbox")]
 mod mailbox;
+#[cfg(feature = "names")]
 mod names;
 mod owner;
 mod passkeys;
+#[cfg(feature = "names")]
 mod resolver;
 mod sessions;
 mod svc;
+#[cfg(feature = "portal")]
 mod ui;
 mod update;
 mod wake;
@@ -90,6 +98,7 @@ enum Command {
     /// Show the hardware and the system of the machines, or all facts of one machine
     Facts { machine: Option<String> },
     /// Open the portal in the browser. It runs on this computer only
+    #[cfg(feature = "portal")]
     Ui {
         /// The port on 127.0.0.1. The default is 7120, or a free port
         #[arg(long)]
@@ -126,6 +135,7 @@ enum Command {
     Names,
     /// HTTPS with the mesh CA. `mush set https.<machine> <local port>` then ends HTTPS on
     /// port 443 of that machine.
+    #[cfg(feature = "names")]
     #[command(subcommand)]
     Ca(Ca),
     /// Give a machine a new name
@@ -241,6 +251,7 @@ enum Command {
     Worker,
 }
 
+#[cfg(feature = "names")]
 #[derive(Subcommand)]
 enum Ca {
     /// Make the mesh CA. Its key stays on this control device. Set the name ending first
@@ -580,6 +591,7 @@ async fn other(p: &Place, command: Command) -> Result<()> {
             )
             .await
         }
+        #[cfg(feature = "portal")]
         Command::Ui {
             port,
             no_open,
@@ -614,9 +626,13 @@ async fn other(p: &Place, command: Command) -> Result<()> {
                 Command::Name { machine, new } => owner::rename(&node, &machine, new).await,
                 Command::Set { name, value } => owner::set(&node, &name, &value).await,
                 Command::Names => owner::names(&node).await,
+                #[cfg(feature = "names")]
                 Command::Ca(Ca::Init) => certs::init(&node).await,
+                #[cfg(feature = "names")]
                 Command::Ca(Ca::Sign { machines }) => certs::sign(&node, &machines).await,
+                #[cfg(feature = "names")]
                 Command::Ca(Ca::Show) => certs::show(&node).await,
+                #[cfg(feature = "names")]
                 Command::Ca(Ca::Trust { remove }) => certs::trust(&node, remove).await,
                 Command::Release(Release::Approve { version }) => {
                     update::approve(&node, version).await
@@ -677,6 +693,20 @@ async fn daemon(p: &Place, helper: Option<String>) -> Result<()> {
     });
     // Without a helper, this daemon does not update itself.
     node.set_manual(helper.is_none());
+    {
+        use mush_net::wire::caps;
+        let mut list = vec![caps::FACTS, caps::WORKER];
+        if cfg!(feature = "portal") {
+            list.push(caps::PORTAL);
+        }
+        if cfg!(feature = "names") {
+            list.push(caps::NAMES);
+        }
+        if helper.is_some() {
+            list.push(caps::HELPER);
+        }
+        node.set_caps(list.into_iter().map(String::from).collect());
+    }
     tokio::spawn(facts::run(node.clone()));
     if let Some(socket) = &helper {
         tokio::spawn(update::run_daemon(
@@ -692,12 +722,17 @@ async fn daemon(p: &Place, helper: Option<String>) -> Result<()> {
         r.name,
         node.key()
     );
-    tokio::spawn(names::run(node.clone()));
-    tokio::spawn(dns::run(node.clone()));
-    tokio::spawn(certs::run(node.clone()));
+    #[cfg(feature = "names")]
+    {
+        tokio::spawn(names::run(node.clone()));
+        tokio::spawn(dns::run(node.clone()));
+        tokio::spawn(certs::run(node.clone()));
+    }
     tokio::spawn(wake::run(node.clone()));
+    #[cfg(feature = "portal")]
     tokio::spawn(ui::serve_daemon(node.clone()));
     tokio::spawn(svc::serve(node.clone(), p.path(true)?));
+    #[cfg(feature = "mailbox")]
     tokio::spawn(mailbox::run(node.clone(), p.path(true)?));
     let result = tokio::select! {
         r = node.start().run() => r,

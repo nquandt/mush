@@ -172,6 +172,7 @@ struct State {
     /// The networks that the presence record gives.
     lan: Vec<crate::wire::Lan>,
     manual: bool,
+    caps: Vec<String>,
     /// The TLS key or the networks changed. The next presence record goes out soon.
     news: bool,
     /// A port of the mesh, and the local port that gets its connections.
@@ -256,6 +257,7 @@ impl Node {
             tls: Vec::new(),
             lan: Vec::new(),
             manual: false,
+            caps: vec![crate::wire::caps::FACTS.into()],
             news: false,
             local_ports: HashMap::new(),
         };
@@ -351,6 +353,25 @@ impl Node {
             st.manual = manual;
             st.news = true;
         }
+    }
+
+    /// Tells the other machines what this mushd can do ([`crate::wire::caps`]).
+    pub fn set_caps(&self, mut caps: Vec<String>) {
+        caps.sort();
+        caps.dedup();
+        let mut st = self.state();
+        if st.caps != caps {
+            st.caps = caps;
+            st.news = true;
+        }
+    }
+
+    /// True if the member says that it can do `cap`.
+    pub fn can(&self, key: &Key, cap: &str) -> bool {
+        self.state()
+            .heard
+            .get(key)
+            .is_some_and(|h| h.presence.caps.iter().any(|c| c == cap))
     }
 
     pub fn heard(&self) -> HashMap<Key, Heard> {
@@ -612,6 +633,7 @@ impl Node {
             tls: st.tls.clone(),
             lan: st.lan.clone(),
             manual: st.manual,
+            caps: st.caps.clone(),
         };
         let bytes = presence.sign(&self.0.me)?;
         st.heard.insert(
@@ -721,12 +743,9 @@ impl Node {
             .collect()
     }
 
-    /// True if the member on this connection reads facts messages (version 0.1.3 or newer).
+    /// True if the member on this connection reads facts messages.
     fn reads_facts(&self, key: &Key) -> bool {
-        self.state()
-            .heard
-            .get(key)
-            .is_some_and(|h| crate::facts::reads_facts(&h.presence.version))
+        self.can(key, crate::wire::caps::FACTS)
     }
 
     fn push_facts(&self, list: Vec<(Vec<u8>, u64)>, not_to: Option<usize>) {

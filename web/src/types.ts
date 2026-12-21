@@ -30,6 +30,8 @@ export interface Machine {
   checked: boolean;
   /** The hardware and the system, from the machine itself. null before version 0.1.3. */
   facts: Facts | null;
+  /** What the machine can do: facts, worker, helper, portal, names. Empty before version 0.1.3. */
+  caps: string[];
 }
 
 export interface Disk {

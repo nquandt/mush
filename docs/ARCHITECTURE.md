@@ -77,7 +77,16 @@ Use Tailscale if you want a virtual network now. mush is useful when you want no
 - **`mushd`**: the daemon. It talks to the network. It has no admin rights.
 - **`mushd helper`**: a small process with admin rights. It does not talk to the network. It checks the signature of the owner for each session.
 
-All three are one binary with different names. Drover has three large binaries of 31 to 36 MiB that contain the same iroh and TLS code.
+All three are one binary with different names. The binary comes in two builds from the same code:
+
+| Build | File | Contents |
+|---|---|---|
+| **mush-full** | `mush-<os>-<cpu>` | All parts. |
+| **mush-lite** | `mush-lite-<os>-<cpu>` | Join, roster, presence, facts, the worker, power, wake, forward, the service socket and the updater. No portal, no private names or mesh CA, and no mailbox. |
+
+On Windows x86_64 (0.1.3, release), mush-full is 21.9 MB and mush-lite is 18.6 MB. Most of the size is iroh, its TLS code and the HTTP client, which both builds need. So mush-lite is mainly fewer parts that can fail or be attacked, not a small program. A much smaller program needs a different base, as mush-leaf does.
+
+Cargo features make the builds: `portal`, `names` and `mailbox` are on by default, and `--no-default-features` gives mush-lite. A machine always updates to the same build. The capabilities in its presence record tell the portal what it can do ([facts.md](facts.md#capabilities)). Install mush-lite with `--lite` (`install.sh`) or `-Lite` (`install.ps1`). Drover has three large binaries of 31 to 36 MiB that contain the same iroh and TLS code.
 
 | Budget | Target | Drover agent, idle, measured 2026-11-12 |
 |---|---|---|
@@ -841,7 +850,7 @@ Release 0.1.0 is on GitHub (2026-12-20), for linux-x86_64, macos-aarch64 and win
 
 CI also builds `mush-linux-arm` (armv7, static, musl) with `cross`, for a Raspberry Pi 2 or later. It is not in a signed release yet.
 
-Open in step 3: a bad release on purpose, USB, aarch64 Linux, macos-x86_64, and a Windows helper below the 25 MB budget.
+Open in step 3: a bad release on purpose, USB, tests on real aarch64 Linux and macos-x86_64 machines, and a Windows helper below the 25 MB budget.
 
 Step 4, the local portal, works (2026-12-20). `mush ui` serves the pages from `web/` (React, TypeScript, Vite) and the API in [portal-api.md](portal-api.md) on 127.0.0.1. The pages are inside the program. A test on the mesh s2 passed: the list of machines with the path, `exec` on Linux and Windows, all file calls with a 3 MB file and a copy from Linux to Windows (same hash), a shell for the default account and for root on Linux and in PowerShell on Windows, the change of the window size, rename, tags, confirm, invite, and close invites. Requests without the token, with a wrong `Host` or with a wrong `Origin` get 401 or 403.
 
@@ -904,7 +913,7 @@ Open in step 7: a real passkey on a phone and on a laptop at mush.femur.dev, wit
 mush is a personal inventory of compute devices, and a way to reach and manage each of them. Install mush on a new computer, and you can manage it from anywhere. The order:
 
 1. **Facts.** Done in 0.1.3 ([facts.md](facts.md)).
-2. **Builds and capabilities.** Cargo features divide one code base into two builds. **mush-lite** has join, roster, presence, facts, the worker, power and the updater. **mush-full** adds the portal, passkeys, the Access check, the mesh CA and names, the mailbox and `forward`. Each machine puts a short list of its capabilities in its presence record, for example `facts`, `worker` or `portal`. The portal and the CLI then show only the actions that a machine supports, and do not compare version numbers.
+2. **Builds and capabilities.** Done in 0.1.3 (section 3, and [facts.md](facts.md#capabilities)). Cargo features divide one code base into two builds. **mush-lite** has join, roster, presence, facts, the worker, power and the updater. **mush-full** adds the portal, passkeys, the Access check, the mesh CA and names, the mailbox and `forward`. Each machine puts a short list of its capabilities in its presence record, for example `facts`, `worker` or `portal`. The portal and the CLI then show only the actions that a machine supports, and do not compare version numbers.
 3. **`mush install <package> --tag ...`** installs other software through the package manager of each system: winget, apt or brew. Later the portal of mush-full can be such a package.
 4. **Proof of membership.** A device carries its own signed chain, and each machine keeps the removal list and the root key. Then a small device does not need the full roster.
 5. **mush-leaf.** Separate firmware for an ESP32-S3 with PSRAM or an RP2350. It shares the wire formats and the signed records of `mush-core`. It joins, sends its facts, and does rescue work for a computer beside it: wake, a power or reset relay, and a serial console. The portal flashes it through WebSerial.

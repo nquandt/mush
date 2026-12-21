@@ -27,6 +27,8 @@ On Windows, in PowerShell as administrator:
 
 Make the first mesh with `mush init`, and an invite with `mush invite`.
 
+Add `--lite` (Linux, macOS) or `-Lite` (Windows) to install mush-lite. It is a smaller program with no portal, no private names and no mailbox. It is good for servers and small computers. A machine always updates to the same build.
+
 ## The portal from far away
 
 Each mushd serves the portal on `http://localhost:7120`. Sign in with a passkey. To open it from another computer, put a door in front of it: mesh names with the mesh CA, a Cloudflare Tunnel, Tailscale or your own proxy. See [docs/doors.md](docs/doors.md).
@@ -45,7 +47,8 @@ Each mushd serves the portal on `http://localhost:7120`. Sign in with a passkey.
 
 ```
 cd web && npm ci && npm run build && cd ..
-cargo build --release -p mush
+cargo build --release -p mush                         # mush-full
+cargo build --release -p mush --no-default-features   # mush-lite
 ```
 
 ## License

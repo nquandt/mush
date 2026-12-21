@@ -312,6 +312,7 @@ pub async fn run_helper(dir: Dir, socket: &str) -> Result<()> {
     if let Err(e) = svc_folder(socket, &daemon) {
         tracing::warn!("no folder for the service socket: {e:#}");
     }
+    #[cfg(feature = "names")]
     {
         let gate = gate.clone();
         tokio::spawn(crate::resolver::keep(move || {

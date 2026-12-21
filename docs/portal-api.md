@@ -51,12 +51,13 @@ With `?quick=1` the server does not dial. It answers at once from the roster, th
       "memory": 17179869184, "memory_used": 5368709120, "swap": 0, "swap_used": 0,
       "disks": [{"mount": "/", "fs": "ext4", "total": 1, "free": 1, "removable": false}],
       "boot": 1797000000, "load": [0.4, 0.3, 0.3], "more": {}
-    } | null
+    } | null,
+    "caps": ["facts", "worker", "helper", "portal", "names"]
   }
 ]
 ```
 
-`facts` is the last facts record of the machine ([facts.md](facts.md)). It is `null` before version 0.1.3.
+`caps` is what the machine can do ([facts.md](facts.md#capabilities)). It is empty before version 0.1.3. `facts` is the last facts record of the machine ([facts.md](facts.md)). It is `null` before version 0.1.3.
 
 `code` is the check code. The owner compares it with the code that the machine printed at its install, then confirms the machine.
 

@@ -7,6 +7,17 @@ rust-version.workspace = true
 license-file.workspace = true
 publish.workspace = true
 
+[features]
+# mush-full. Build mush-lite with `--no-default-features`: join, roster, presence, facts,
+# the worker, power and the updater, with no portal, no private names and no mailbox.
+default = ["portal", "names", "mailbox"]
+# The portal in each mushd and `mush ui`: the pages, passkey sessions, the Access check.
+portal = ["dep:axum", "dep:include_dir", "dep:futures-util", "dep:tokio-util"]
+# Private names, the local DNS server, the mesh CA and HTTPS (`mush ca`).
+names = ["dep:rcgen", "dep:tokio-rustls", "dep:time", "dep:x509-parser"]
+# The optional mailbox in an S3 bucket.
+mailbox = []
+
 [dependencies]
 anyhow = "1"
 clap = { version = "4", features = ["derive", "env"] }
@@ -22,18 +33,18 @@ postcard = { version = "1", features = ["use-std"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 serde = { version = "1", features = ["derive"] }
 # The local portal (`mush ui`).
-axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws", "json", "query"] }
+axum = { version = "0.8", optional = true, default-features = false, features = ["http1", "tokio", "ws", "json", "query"] }
 serde_json = "1"
-include_dir = "0.7"
-futures-util = { version = "0.3", default-features = false }
-tokio-util = { version = "0.7", features = ["io"] }
+include_dir = { version = "0.7", optional = true }
+futures-util = { version = "0.3", optional = true, default-features = false }
+tokio-util = { version = "0.7", optional = true, features = ["io"] }
 # Checks the login token of Cloudflare Access for `mush ui --host`. rustls already has it.
 aws-lc-rs = "1"
 # HTTPS with the mesh CA (`mush ca`). The same rustls and aws-lc-rs as iroh.
-rcgen = { version = "0.14.12", default-features = false, features = ["crypto", "aws_lc_rs", "pem", "x509-parser"] }
-tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "logging", "tls12"] }
+rcgen = { version = "0.14.12", optional = true, default-features = false, features = ["crypto", "aws_lc_rs", "pem", "x509-parser"] }
+tokio-rustls = { version = "0.26", optional = true, default-features = false, features = ["aws_lc_rs", "logging", "tls12"] }
 base64 = "0.22"
-time = "0.3"
-x509-parser = "0.18"
+time = { version = "0.3", optional = true }
+x509-parser = { version = "0.18", optional = true }
 netdev = { version = "0.48", default-features = false }
 sysinfo = { version = "0.40", default-features = false, features = ["system", "disk"] }

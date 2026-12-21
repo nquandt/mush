@@ -19,6 +19,17 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Each release on GitHub Releases has the program files and the install scripts.
+/// The target in a release of this build: `linux-x86_64` for mush-full, `lite-linux-x86_64` for
+/// mush-lite. A machine always updates to the same build.
+pub fn build_target() -> String {
+    if cfg!(feature = "portal") {
+        target()
+    } else {
+        format!("lite-{}", target())
+    }
+}
+
+#[cfg(feature = "portal")]
 pub const SCRIPTS: &str = "https://github.com/nquandt/mush/releases/latest/download";
 const DEFAULT_URL: &str = "https://github.com/nquandt/mush/releases";
 /// The new `mushd` must sync in this time, or the helper goes back.
@@ -224,10 +235,10 @@ async fn try_update(node: &Node, files: &DaemonFiles, socket: &str) -> Result<()
     let url = release_url(&r);
     let (m, manifest_bytes) = manifest(&url, &version, Some(&hash)).await?;
     let file = m
-        .file(&target())
-        .with_context(|| format!("release {version} has no file for {}", target()))?
+        .file(&build_target())
+        .with_context(|| format!("release {version} has no file for {}", build_target()))?
         .clone();
-    let name = format!("mush-{}{}", target(), std::env::consts::EXE_SUFFIX);
+    let name = format!("mush-{}{}", build_target(), std::env::consts::EXE_SUFFIX);
     let bytes = download(
         &file_url(&url, Some(&version), &name),
         MAX_FILE.min(file.size),
@@ -318,7 +329,9 @@ pub fn install(files: &HelperFiles, approved: &[(String, [u8; 32])], ask: &[u8])
     if m.version != ask.version || compare(&m.version, VERSION) != Ordering::Greater {
         bail!("{} is not newer than {VERSION}", m.version);
     }
-    let file = m.file(&target()).context("no file for this computer")?;
+    let file = m
+        .file(&build_target())
+        .context("no file for this computer")?;
     // `program_name` has only the checked version, so the path stays in the folder.
     let from = files.daemon.join("update").join(program_name(&m.version));
     let bytes = fs::read(&from).with_context(|| format!("cannot read {}", from.display()))?;
@@ -478,6 +491,7 @@ async fn find_release(r: &Roster, version: Option<String>) -> Result<(String, Ma
 }
 
 /// For the portal: the version and the hash to approve.
+#[cfg(feature = "portal")]
 pub async fn check_release(node: &Node, version: Option<String>) -> Result<(String, [u8; 32])> {
     let (v, _, hash) = find_release(&node.roster(), version).await?;
     Ok((v, hash))

@@ -113,6 +113,25 @@ pub struct Presence {
     /// The rollout of a release does not wait for it. It comes after `lan`.
     #[serde(skip)]
     pub manual: bool,
+    /// What this mushd can do, for example `facts` or `portal` (see [`caps`]). From 0.1.3.
+    /// It comes after `manual`.
+    #[serde(skip)]
+    pub caps: Vec<String>,
+}
+
+/// The names of the capabilities in a presence record. A program that does not know a name
+/// ignores it.
+pub mod caps {
+    /// It sends and reads facts records (`Msg::Facts`).
+    pub const FACTS: &str = "facts";
+    /// It runs shells, commands and file operations (`mush/op/1`).
+    pub const WORKER: &str = "worker";
+    /// It has a helper with admin rights: root sessions, power, wake and updates.
+    pub const HELPER: &str = "helper";
+    /// It serves the portal.
+    pub const PORTAL: &str = "portal";
+    /// Private names, the mesh CA and port forward (`mush/fwd/1`).
+    pub const NAMES: &str = "names";
 }
 
 /// A network card of a machine with an IPv4 network.
@@ -147,14 +166,17 @@ const SIGN: &[u8] = b"mush presence v1\0";
 impl Presence {
     pub fn sign(&self, secret: &Secret) -> Result<Vec<u8>> {
         let mut bytes = postcard::to_stdvec(self)?;
-        if !self.tls.is_empty() || !self.lan.is_empty() || self.manual {
-            bytes.extend(postcard::to_stdvec(&self.tls)?);
-        }
-        if !self.lan.is_empty() || self.manual {
-            bytes.extend(postcard::to_stdvec(&self.lan)?);
-        }
-        if self.manual {
-            bytes.extend(postcard::to_stdvec(&self.manual)?);
+        // The fields after the first part, in order. A field is written if it or a later one
+        // has a value, so an old reader stops where its fields end.
+        let more = [
+            (!self.tls.is_empty(), postcard::to_stdvec(&self.tls)?),
+            (!self.lan.is_empty(), postcard::to_stdvec(&self.lan)?),
+            (self.manual, postcard::to_stdvec(&self.manual)?),
+            (!self.caps.is_empty(), postcard::to_stdvec(&self.caps)?),
+        ];
+        let used = more.iter().rposition(|(set, _)| *set).map_or(0, |i| i + 1);
+        for (_, field) in &more[..used] {
+            bytes.extend(field);
         }
         let signature = secret.sign(&[SIGN, &bytes].concat());
         bytes.extend_from_slice(&signature);
@@ -171,8 +193,11 @@ impl Presence {
             p.tls = tls;
             if let Ok((lan, rest)) = postcard::take_from_bytes::<Vec<Lan>>(rest) {
                 p.lan = lan;
-                if let Ok((manual, _)) = postcard::take_from_bytes::<bool>(rest) {
+                if let Ok((manual, rest)) = postcard::take_from_bytes::<bool>(rest) {
                     p.manual = manual;
+                    if let Ok((caps, _)) = postcard::take_from_bytes::<Vec<String>>(rest) {
+                        p.caps = caps;
+                    }
                 }
             }
         }
@@ -246,6 +271,7 @@ mod tests {
             tls: vec![],
             lan: vec![],
             manual: false,
+            caps: vec![],
         };
         let plain = p.sign(&secret).unwrap();
         assert_eq!(Presence::parse(&plain, mesh), Some(p.clone()));
@@ -279,7 +305,20 @@ mod tests {
             Presence::parse(&p.sign(&secret).unwrap(), mesh),
             Some(p.clone())
         );
+        // The capabilities, also without the fields before them.
+        p.caps = vec![caps::FACTS.into(), "later".into()];
+        assert_eq!(
+            Presence::parse(&p.sign(&secret).unwrap(), mesh),
+            Some(p.clone())
+        );
         p.manual = false;
+        let with_caps = p.sign(&secret).unwrap();
+        assert_eq!(Presence::parse(&with_caps, mesh), Some(p.clone()));
+        // A machine of version 0.1.0 reads the record with all new fields.
+        let body = &with_caps[..with_caps.len() - 64];
+        let old: Old = postcard::from_bytes(body).unwrap();
+        assert_eq!(old.version, "0.2.0");
+        p.caps = vec![];
         // A changed key makes the signature wrong.
         let mut bad = bytes.clone();
         bad[body.len() - 1] ^= 1;

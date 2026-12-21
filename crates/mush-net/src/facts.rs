@@ -13,8 +13,6 @@ use std::collections::BTreeMap;
 pub const MAX_FACTS: usize = 4 * 1024;
 /// The number of records in one message.
 pub const PER_MESSAGE: usize = 200;
-/// The first version that sends and reads facts records.
-pub const FIRST_VERSION: &str = "0.1.3";
 
 const SIGN: &[u8] = b"mush facts v1\0";
 
@@ -87,11 +85,6 @@ impl Facts {
     }
 }
 
-/// True if a machine of `version` reads facts messages.
-pub fn reads_facts(version: &str) -> bool {
-    mush_core::release::compare(version, FIRST_VERSION) != std::cmp::Ordering::Less
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -158,13 +151,5 @@ mod tests {
         let back = Facts::parse(&bytes, mesh).unwrap();
         assert!(back.disks.len() < 200 && !back.disks.is_empty());
         assert_eq!(back.disks[0].mount, "/mnt/disk-with-a-long-name-0");
-    }
-
-    #[test]
-    fn versions() {
-        assert!(!reads_facts("0.1.2"));
-        assert!(reads_facts("0.1.3"));
-        assert!(reads_facts("0.2.0"));
-        assert!(!reads_facts("bad"));
     }
 }
