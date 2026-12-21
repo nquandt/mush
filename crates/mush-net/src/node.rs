@@ -32,7 +32,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::{
-    sync::{Notify, Semaphore},
+    sync::{Notify, OnceCell, Semaphore},
     task::JoinSet,
     time::{interval, sleep, timeout},
 };
@@ -171,6 +171,9 @@ struct Inner {
     start: Instant,
     /// True after the first sync with a member.
     synced: AtomicBool,
+    /// An endpoint with a temporary key, for sessions to this machine. iroh cannot dial its own
+    /// endpoint, and the portal of this mushd also opens shells here.
+    local: OnceCell<Endpoint>,
 }
 
 #[derive(Clone)]
@@ -234,6 +237,7 @@ impl Node {
             strangers: Semaphore::new(16),
             start: Instant::now(),
             synced: AtomicBool::new(false),
+            local: OnceCell::new(),
         })))
     }
 
@@ -551,11 +555,23 @@ impl Node {
     /// of this mushd forwards. The target accepts it from a member machine, but its helper runs
     /// only what a control device or a passkey signed.
     pub async fn open_session(&self, key: &Key) -> Result<session::Link> {
-        let conn = timeout(DIAL, self.0.ep.connect(self.addr(key)?, OP))
+        let (ep, addr) = if *key == self.key() {
+            // This machine: a temporary endpoint dials the local addresses of the main one.
+            let ep = self
+                .0
+                .local
+                .get_or_try_init(|| self.0.net.bind_temporary())
+                .await?;
+            (ep, self.0.ep.addr())
+        } else {
+            (&self.0.ep, self.addr(key)?)
+        };
+        let conn = timeout(DIAL, ep.connect(addr, OP))
             .await
             .context("no answer")??;
         let mesh = self.state().store.mesh();
-        session::send_ticket(&conn, &self.0.me, mesh, key, &self.key()).await?;
+        let temporary = Key(*ep.id().as_bytes());
+        session::send_ticket(&conn, &self.0.me, mesh, key, &temporary).await?;
         Ok(session::Link(conn))
     }
 
@@ -1373,6 +1389,9 @@ impl Node {
     pub async fn close(&self) {
         if let Err(e) = self.save_presence() {
             debug!("cannot save the presence records: {e:#}");
+        }
+        if let Some(ep) = self.0.local.get() {
+            ep.close().await;
         }
         self.0.ep.close().await;
     }

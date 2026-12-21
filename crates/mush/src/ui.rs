@@ -597,7 +597,9 @@ async fn machines(
         .collect();
     let limit = Arc::new(Semaphore::new(AT_ONCE));
     let mut dials = JoinSet::new();
-    for k in keys.iter().copied().filter(|_| !q.quick) {
+    let here = app.node.key();
+    // This machine needs no dial: the page shows it as "This machine".
+    for k in keys.iter().copied().filter(|k| !q.quick && *k != here) {
         let (node, limit) = (app.node.clone(), limit.clone());
         dials.spawn(async move {
             let _place = limit.acquire().await;
@@ -638,7 +640,7 @@ async fn machines(
                     MachineState::Removed => return None,
                 },
                 code: owner::machine_code(k),
-                reachable: if q.quick { recent } else { path.is_some() },
+                reachable: *k == here || if q.quick { recent } else { path.is_some() },
                 path,
                 heard: h.map(|h| h.at),
                 os: h.map(|h| h.presence.os.clone()),

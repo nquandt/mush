@@ -356,6 +356,13 @@ async fn only_a_control_device_opens_a_session() {
     rx.read_exact(&mut back).await.unwrap();
     assert_eq!(&back, b"hello");
     d.close().await;
+    // The portal of a machine opens a session to the same machine, for a browser order.
+    let link = a.open_session(&a.key()).await.unwrap();
+    let (mut rx, mut tx) = link.stream().await.unwrap();
+    tx.write_all(b"local").await.unwrap();
+    let mut back = [0; 5];
+    rx.read_exact(&mut back).await.unwrap();
+    assert_eq!(&back, b"local");
     // A machine has no rights for sessions.
     let e = mush_net::Dialer::open(&w.path.join("a"), &w.net())
         .await
