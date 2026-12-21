@@ -80,18 +80,29 @@ struct MachineInfo {
 pub async fn serve(node: Node, dir: std::path::PathBuf) {
     let path = path(&dir, &node.key());
     debug!("service socket: {path}");
-    let n = node.clone();
-    let r = ipc::listen(&path, &dir, move |r, w| {
-        let node = n.clone();
-        tokio::spawn(async move {
-            if let Err(e) = client(node, r, w).await {
-                debug!("service socket: {e:#}");
-            }
-        });
-    })
-    .await;
-    if let Err(e) = r {
-        warn!("no service socket: {e:#}");
+    // The helper makes the folder of the socket. After a start or an update, mushd can be
+    // first: then it tries again.
+    let mut tries = 0u32;
+    loop {
+        let n = node.clone();
+        let r = ipc::listen(&path, &dir, move |r, w| {
+            let node = n.clone();
+            tokio::spawn(async move {
+                if let Err(e) = client(node, r, w).await {
+                    debug!("service socket: {e:#}");
+                }
+            });
+        })
+        .await;
+        let Err(e) = r else { return };
+        if tries == 0 {
+            warn!("no service socket yet: {e:#}. mushd tries again");
+        } else {
+            debug!("no service socket: {e:#}");
+        }
+        tries += 1;
+        let wait = if tries < 12 { 5 } else { 60 };
+        tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
     }
 }
 
