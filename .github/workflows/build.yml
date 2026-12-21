@@ -20,6 +20,9 @@ jobs:
           - { os: ubuntu-24.04, target: x86_64-unknown-linux-musl, name: mush-linux-x86_64, musl: true }
           # A Raspberry Pi with a 64-bit system, and other ARM servers.
           - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, name: mush-linux-aarch64, musl: true }
+          # A Raspberry Pi with a 32-bit system (Pi 2, 3, Zero 2 with Raspberry Pi OS 32-bit).
+          # `cross` builds it in a container with a musl ARM toolchain.
+          - { os: ubuntu-24.04, target: armv7-unknown-linux-musleabihf, name: mush-linux-arm, musl: true, cross: true }
           - { os: macos-15, target: aarch64-apple-darwin, name: mush-macos-aarch64 }
           - { os: macos-15, target: x86_64-apple-darwin, name: mush-macos-x86_64 }
           - { os: windows-2025, target: x86_64-pc-windows-msvc, name: mush-windows-x86_64.exe }
@@ -33,11 +36,19 @@ jobs:
         working-directory: web
         run: npm ci && npm run build
       - name: musl tools
-        if: matrix.musl
+        if: matrix.musl && !matrix.cross
         run: sudo apt-get update && sudo apt-get install -y musl-tools
       - run: rustup target add ${{ matrix.target }}
       - name: Build
+        if: ${{ !matrix.cross }}
         run: cargo build --release --locked -p mush --target ${{ matrix.target }}
+      - uses: taiki-e/install-action@v2
+        if: matrix.cross
+        with:
+          tool: cross
+      - name: Build in a container
+        if: matrix.cross
+        run: cross build --release --locked -p mush --target ${{ matrix.target }}
       - name: Name the program
         shell: bash
         run: |
