@@ -547,6 +547,18 @@ impl Node {
         Ok(conn)
     }
 
+    /// A connection of `mush/op/1` from this machine, for orders from a browser that the portal
+    /// of this mushd forwards. The target accepts it from a member machine, but its helper runs
+    /// only what a control device or a passkey signed.
+    pub async fn open_session(&self, key: &Key) -> Result<session::Link> {
+        let conn = timeout(DIAL, self.0.ep.connect(self.addr(key)?, OP))
+            .await
+            .context("no answer")??;
+        let mesh = self.state().store.mesh();
+        session::send_ticket(&conn, &self.0.me, mesh, key, &self.key()).await?;
+        Ok(session::Link(conn))
+    }
+
     /// A connection of `mush/fwd/1` to a machine. It uses the open one if there is one.
     pub async fn connect_forward(&self, key: &Key) -> Result<Connection> {
         let open = self.state().forward.get(key).cloned();
@@ -879,7 +891,9 @@ impl Node {
         }
         let handler = {
             let mut st = self.state();
-            if !may_work(st.store.roster(), &who) {
+            // A member machine forwards orders from a browser. See `open_session`.
+            let r = st.store.roster();
+            if !may_work(r, &who) && !(r.is_machine(&who) && r.is_machine(&self.key())) {
                 bail!("{} has no right for sessions", who.short());
             }
             let handler = st

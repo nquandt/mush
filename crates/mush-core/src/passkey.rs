@@ -93,12 +93,46 @@ fn hash(context: &str, bytes: &[u8]) -> [u8; 32] {
 }
 
 impl Grant {
-    /// The WebAuthn challenge for this grant.
+    /// The WebAuthn challenge for this grant. It does not contain the passkey: the browser must
+    /// know the challenge before the owner selects a passkey. Only the passkey in `passkey` can
+    /// make a signature that the check accepts.
     pub fn challenge(&self) -> [u8; 32] {
+        let parts = (self.mesh, self.session, self.caps, self.made, self.not_after);
         hash(
             "mush passkey grant 1",
-            &postcard::to_stdvec(self).expect("plain data always encodes"),
+            &postcard::to_stdvec(&parts).expect("plain data always encodes"),
         )
+    }
+}
+
+/// A browser asks to become a controller: the text that the owner approves on a control device.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Request {
+    pub id: Vec<u8>,
+    pub public: Vec<u8>,
+    pub rp: String,
+    pub origin: String,
+    pub name: String,
+}
+
+const REQUEST: &str = "mushpk1-";
+
+impl Request {
+    pub fn to_text(&self) -> String {
+        let bytes = postcard::to_stdvec(self).expect("plain data always encodes");
+        format!("{REQUEST}{}", URL_SAFE_NO_PAD.encode(bytes))
+    }
+
+    pub fn from_text(text: &str) -> Option<Request> {
+        let bytes = URL_SAFE_NO_PAD.decode(text.trim().strip_prefix(REQUEST)?).ok()?;
+        let r: Request = postcard::from_bytes(&bytes).ok()?;
+        VerifyingKey::from_sec1_bytes(&r.public).ok()?;
+        (!r.id.is_empty() && r.id.len() <= 255).then_some(r)
+    }
+
+    /// The check code that both screens show.
+    pub fn code(&self, mesh: Id) -> String {
+        crate::keys::check_code(&[&mesh.0, &self.id, &self.public])
     }
 }
 
@@ -181,27 +215,37 @@ impl SignedOrder {
                 Ok((passkey.clone(), p.caps))
             }
             Proof::Session { grant, signature } => {
-                let g = &grant.grant;
-                let p = found(&g.passkey)?;
-                if g.mesh != r.mesh {
-                    return Err(Refusal::Target);
-                }
-                if g.not_after < now
-                    || g.not_after.saturating_sub(g.made) > MAX_SESSION_MS
-                    || g.made > now + ORDER_WINDOW_MS
-                {
-                    return Err(Refusal::Expired);
-                }
-                check_assertion(p, &g.challenge(), &grant.assertion, false)?;
+                let caps = grant.check(r, now)?;
                 let sig: &[u8; 64] = signature.as_slice().try_into().map_err(|_| Refusal::Signature)?;
-                if !g.session.verify(&o.bytes(), sig) {
+                if !grant.grant.session.verify(&o.bytes(), sig) {
                     return Err(Refusal::Signature);
                 }
-                // A session key never has `root` or `manage`: those need a new tap.
-                let caps = g.caps.and(p.caps).without(Caps::ROOT).without(Caps::MANAGE);
-                Ok((g.passkey.clone(), caps))
+                Ok((grant.grant.passkey.clone(), caps))
             }
         }
+    }
+}
+
+impl SignedGrant {
+    /// Checks the grant. Gives the rights of the session key: never `root` or `manage`, because
+    /// those need a new tap.
+    pub fn check(&self, r: &Roster, now: u64) -> Result<Caps, Refusal> {
+        let g = &self.grant;
+        let p = match r.passkeys.get(&g.passkey) {
+            Some(p) if !p.removed => p,
+            _ => return Err(Refusal::Unknown),
+        };
+        if g.mesh != r.mesh {
+            return Err(Refusal::Target);
+        }
+        if g.not_after < now
+            || g.not_after.saturating_sub(g.made) > MAX_SESSION_MS
+            || g.made > now + ORDER_WINDOW_MS
+        {
+            return Err(Refusal::Expired);
+        }
+        check_assertion(p, &g.challenge(), &self.assertion, false)?;
+        Ok(g.caps.and(p.caps).without(Caps::ROOT).without(Caps::MANAGE))
     }
 }
 

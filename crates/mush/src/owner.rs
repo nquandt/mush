@@ -327,7 +327,7 @@ pub async fn ls(node: &Node) -> Result<()> {
     Ok(())
 }
 
-fn print_table<const N: usize>(rows: &[[String; N]]) {
+pub fn print_table<const N: usize>(rows: &[[String; N]]) {
     let width: [usize; N] =
         std::array::from_fn(|i| rows.iter().map(|r| r[i].chars().count()).max().unwrap_or(0));
     for r in rows {
@@ -592,7 +592,7 @@ pub fn devices(node: &Node) -> Result<()> {
     Ok(())
 }
 
-async fn compare(code: &str) -> bool {
+pub async fn compare(code: &str) -> bool {
     let q = format!("Check code: {code}\nIs the code on the other device the same? (y/n)");
     ask_async(q).await.is_ok_and(|a| yes(&a))
 }

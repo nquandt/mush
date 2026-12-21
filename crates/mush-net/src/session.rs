@@ -44,6 +44,21 @@ fn text(mesh: Id, machine: &Key, temporary: &Key) -> Vec<u8> {
     .concat()
 }
 
+/// Sends the ticket on a new connection of `mush/op/1`. `temporary` is the dial ID of this side.
+pub(crate) async fn send_ticket(
+    conn: &Connection,
+    me: &Secret,
+    mesh: Id,
+    machine: &Key,
+    temporary: &Key,
+) -> Result<()> {
+    let (mut tx, _) = conn.open_bi().await?;
+    let signature = me.sign(&text(mesh, machine, temporary)).to_vec();
+    wire::send(&mut tx, &Ticket { who: me.public(), signature }).await?;
+    tx.finish()?;
+    Ok(())
+}
+
 /// Reads the ticket of a new connection. The caller must check the rights.
 pub(crate) async fn read_ticket(conn: &Connection, mesh: Id, me: &Key) -> Result<Key> {
     let (_, mut rx) = timeout(PATIENCE, conn.accept_bi())
@@ -148,21 +163,8 @@ impl Dialer {
             .await
             .context("no answer")?
             .context("no answer")?;
-        let (mut tx, _) = conn.open_bi().await?;
         let temporary = Key(*self.ep.id().as_bytes());
-        let signature = self
-            .me
-            .sign(&text(self.roster.mesh, machine, &temporary))
-            .to_vec();
-        wire::send(
-            &mut tx,
-            &Ticket {
-                who: self.me.public(),
-                signature,
-            },
-        )
-        .await?;
-        tx.finish()?;
+        send_ticket(&conn, &self.me, self.roster.mesh, machine, &temporary).await?;
         Ok(Link(conn))
     }
 
@@ -173,7 +175,7 @@ impl Dialer {
 
 /// An open connection to one machine.
 #[derive(Clone)]
-pub struct Link(Connection);
+pub struct Link(pub(crate) Connection);
 
 impl Link {
     pub async fn stream(&self) -> Result<(RecvStream, SendStream)> {

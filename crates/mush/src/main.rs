@@ -8,6 +8,7 @@ mod resolver;
 mod control;
 mod install;
 mod owner;
+mod passkeys;
 mod sessions;
 mod ui;
 mod update;
@@ -137,6 +138,9 @@ enum Command {
     /// Control devices
     #[command(subcommand)]
     Device(Device),
+    /// Passkeys of browsers that use the portal as a control device
+    #[command(subcommand)]
+    Passkey(Passkey),
     /// Make this computer a machine: the services, and the join with an invite. As administrator
     Install {
         invite: String,
@@ -279,6 +283,21 @@ enum Device {
         #[arg(long, default_value = "view,user")]
         rights: String,
     },
+}
+
+#[derive(Subcommand)]
+enum Passkey {
+    /// Show the passkeys
+    Ls,
+    /// Give rights to the passkey of a browser. The portal shows the request
+    Approve {
+        request: String,
+        /// The rights: view, user, root, manage. A session in the browser never has root or manage
+        #[arg(long, default_value = "view,user")]
+        rights: String,
+    },
+    /// Remove a passkey. Each machine then refuses its orders
+    Rm { passkey: String },
 }
 
 fn name(s: &str) -> Result<String, String> {
@@ -581,6 +600,11 @@ async fn other(p: &Place, command: Command) -> Result<()> {
                     owner::approve(&node, &request, &rights).await
                 }
                 Command::Device(_) => owner::devices(&node),
+                Command::Passkey(Passkey::Ls) => passkeys::list(&node),
+                Command::Passkey(Passkey::Approve { request, rights }) => {
+                    passkeys::approve(&node, &request, &rights).await
+                }
+                Command::Passkey(Passkey::Rm { passkey }) => passkeys::remove(&node, &passkey).await,
                 _ => unreachable!("the other commands are above"),
             };
             node.close().await;
