@@ -52,7 +52,7 @@ jobs:
           info=$(file "out/${{ matrix.name }}")
           echo "$info"
           case "$info" in *"static"*) ;; *) echo "not static"; exit 1 ;; esac
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v6
         with:
           name: ${{ matrix.name }}
           path: out/${{ matrix.name }}
@@ -66,7 +66,7 @@ jobs:
           path: programs
           merge-multiple: true
       - run: ls -l programs && (cd programs && sha256sum mush-*)
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v6
         with:
           name: mush-programs
           path: programs/
