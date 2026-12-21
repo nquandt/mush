@@ -42,6 +42,11 @@ pub enum Msg {
     Refused(String),
     /// The statements show that the sender is a member. It can sync now.
     Again,
+    /// Facts records, with the seconds since the sender heard each one. From version 0.1.3.
+    /// A list has at most [`crate::facts::PER_MESSAGE`] records.
+    Facts(Vec<(Vec<u8>, u64)>),
+    /// The answer is one or more `Facts` messages.
+    AskFacts,
 }
 
 pub async fn send(to: &mut SendStream, m: &impl Serialize) -> Result<()> {

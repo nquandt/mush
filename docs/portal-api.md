@@ -31,6 +31,8 @@
 
 The server dials each machine, 20 at a time, so this can take some seconds. Ask again every 15 s, not more.
 
+With `?quick=1` the server does not dial. It answers at once from the roster, the presence records and the open connections. The page asks with `quick` first, then without it. A machine with an open connection has its path at once. A machine with no news for 10 minutes or more is "not reachable" at once. For the other machines, `reachable` is a guess from the last news and `checked` is `false`.
+
 ```json
 [
   {
@@ -41,10 +43,20 @@ The server dials each machine, 20 at a time, so this can take some seconds. Ask 
     "path": "direct" | "relay" | null,
     "heard": 1797800237000 | null,
     "os": "linux x86_64" | null,
-    "version": "0.1.0" | null
+    "version": "0.1.0" | null,
+    "checked": true,
+    "facts": {
+      "at": 1797800237000, "host": "nas", "system": "Debian GNU/Linux 12", "kernel": "6.1.0",
+      "arch": "x86_64", "cpu": "Intel Core i3-10100", "cores": 4, "threads": 8,
+      "memory": 17179869184, "memory_used": 5368709120, "swap": 0, "swap_used": 0,
+      "disks": [{"mount": "/", "fs": "ext4", "total": 1, "free": 1, "removable": false}],
+      "boot": 1797000000, "load": [0.4, 0.3, 0.3], "more": {}
+    } | null
   }
 ]
 ```
+
+`facts` is the last facts record of the machine ([facts.md](facts.md)). It is `null` before version 0.1.3.
 
 `code` is the check code. The owner compares it with the code that the machine printed at its install, then confirms the machine.
 
@@ -91,7 +103,7 @@ All take `key` (the machine), `path`, and `who` as JSON in the query: `&who=%7B%
 - `POST /api/files/mkdir` `{"key", "path", "who"}`.
 - `POST /api/files/remove` `{"key", "path", "all": false, "who"}`. `all` removes a folder with its content.
 - `POST /api/files/rename` `{"key", "from", "to", "who"}`.
-- `POST /api/files/copy` `{"from": {"key", "path"}, "to": {"key", "path"}, "who"}` copies a file between two machines. `to.path` is a folder.
+- `POST /api/files/copy` `{"from": {"key", "path"}, "to": {"key", "path"}, "who", "to_who"}` copies a file between two machines. `to.path` is a folder. `who` is the account on the source machine, and `to_who` the account on the target machine. Without `to_who`, the server uses `who` for both. The browser session must permit both accounts.
 
 ### `GET /api/term?key=&cols=&rows=&root=&user=&token=` (WebSocket)
 

@@ -3,7 +3,7 @@ import { ArrowLeftRight, ChevronRight, FolderOpen, Play, Plus, RefreshCw } from 
 import { api } from '../api';
 import { useStore } from '../store';
 import type { Machine } from '../types';
-import { ago, go, osLabel, plural, useNarrow } from '../util';
+import { ago, go, hardware, osLabel, plural, useNarrow } from '../util';
 import { ErrorNote, PathBadge, Spinner, StateBadge } from '../components/ui';
 import { MachineDetail } from '../components/MachineDetail';
 
@@ -111,6 +111,7 @@ export function MachinesPage() {
                     <th scope="col">Name</th>
                     <th scope="col">Path</th>
                     <th scope="col">System</th>
+                    <th scope="col">Hardware</th>
                     <th scope="col">Tags</th>
                     <th scope="col">Version</th>
                     <th scope="col">Last contact</th>
@@ -134,14 +135,15 @@ export function MachinesPage() {
                         <StateBadge machine={m} />
                       </th>
                       <td><PathBadge machine={m} /></td>
-                      <td>{osLabel(m.os)}</td>
+                      <td>{m.facts?.system || osLabel(m.os)}</td>
+                      <td>{hardware(m.facts) ?? <span className="muted">Unknown</span>}</td>
                       <td>{m.tags.length ? m.tags.join(', ') : <span className="muted">None</span>}</td>
                       <td>{m.version ?? <span className="muted">Unknown</span>}</td>
                       <td>{ago(m.heard)}</td>
                     </tr>
                   ))}
                   {list.length === 0 && (
-                    <tr><td colSpan={7} className="pad muted">No machine matches.</td></tr>
+                    <tr><td colSpan={8} className="pad muted">No machine matches.</td></tr>
                   )}
                 </tbody>
               </table>

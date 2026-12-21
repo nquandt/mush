@@ -36,3 +36,4 @@ base64 = "0.22"
 time = "0.3"
 x509-parser = "0.18"
 netdev = { version = "0.48", default-features = false }
+sysinfo = { version = "0.40", default-features = false, features = ["system", "disk"] }

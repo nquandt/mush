@@ -9,6 +9,7 @@ mush connects the machines that one person owns, and it lets that person control
 mush does these things:
 
 - It registers a machine in a mesh with one command or one USB stick.
+- It keeps an inventory of the machines: the roster says which machines are yours, and each machine tells the mesh its system, CPU, memory and disks ([facts.md](facts.md)).
 - It lets the owner dial a machine by its key, with no open port and no fixed IP address.
 - It gives a shell, commands, file copy, power control and port forward, as a normal user or as root.
 - It updates itself on all machines, and it goes back when an update fails.
@@ -389,7 +390,7 @@ In the worst case, each machine does one list and one write each 10 minutes. Tha
 | ALPN | Purpose | Who can call it |
 |---|---|---|
 | `mush/join/1` | Join with an invite | Anybody, with a rate limit |
-| `mush/sync/1` | Roster and presence | Machines and controllers |
+| `mush/sync/1` | Roster, presence and facts | Machines and controllers |
 | `mush/op/1` | Shell, exec, files, ports, power | Controllers with `user` or `root`, with a ticket |
 | `mush/blob/1` | Get a release file by its hash | Machines |
 | `mush/svc/1` | Streams of other programs (section 10) | By policy |
@@ -509,7 +510,7 @@ The `release.approve` statement contains the order: first the test machines, the
 
 1. The machines sort themselves by group and then by ID. Below 20 machines, they update one after the other. Above that, they update in waves (section 5.2).
 2. A machine starts when the machine or the wave before it reports "healthy on the new version".
-3. It skips a machine that was not heard for 10 minutes. That machine updates when it returns.
+3. It skips a machine that was not heard for 10 minutes. That machine updates when it returns. It also skips a `mushd` that runs with no helper (the flag `manual` in its presence record), because that `mushd` cannot install an update.
 4. If a machine reports a failure, all later machines stop. In waves, the limit is 2 failures. The portal shows the cause.
 
 The release file comes from a neighbor or from GitHub. The hash must be correct in both cases.
@@ -616,7 +617,7 @@ The plan was a static page with iroh in WebAssembly ([spike 5](spikes/05-browser
 1. **The machines are the home page.** There is no dashboard of charts. The question is always "can I reach it, and what do I want to do there?"
 2. **The path is always visible**: local, direct or relay. It explains why a machine is slow.
 3. **Select machines, then act.** One command can run on many machines. The portal groups machines that give the same answer, so a different one is easy to see.
-4. **Files have two sides.** Each side is a machine.
+4. **Files is a file explorer for one machine.** The page **Transfer** has two sides, like an SFTP program: a machine on each side, arrows or drag between them, and a queue of the copies.
 5. **Detail opens beside the list.** A corner arrow opens the full page. This is your Drover rule.
 6. **Trust has its own page.** It shows each key, what it can do, and who added it.
 7. **Root looks different.** The title of a root session is orange, and the prompt shows `root@`. The frame stays neutral.
@@ -833,13 +834,26 @@ Faults that the tests found and that are now repaired:
 
 Release 0.1.0 is on GitHub (2026-12-20), for linux-x86_64, macos-aarch64 and windows-x86_64. The downloads work without a login, and `mush release approve 0.1.0` checked the manifest from GitHub.
 
-Open in step 3: a live test of the updater with a good and a bad release, a live test of `install.sh` and `install.ps1` from GitHub, USB, static Linux builds and ARM builds, macos-x86_64, and a Windows helper below the 25 MB budget.
+**The updater works on the cluster (2026-12-20).** Seven machines (four Linux, one Mac, two Windows) went from 0.1.0 to 0.1.1, and then to 0.1.2, with no help and no rollback. Each step took about 5 minutes for all machines. The tests found these faults, which are now repaired:
+
+- Two test daemons with no helper stayed on the old version and stopped the rollout for all later machines for 10 minutes. Now a `mushd` with no helper sets `manual` in its presence record, and the others skip it.
+- On the Mac, `mushd` started before the helper made the folder of the service socket, so the socket was missing. Now `mushd` tries again: each 5 s for one minute, then each 60 s.
+
+CI also builds `mush-linux-arm` (armv7, static, musl) with `cross`, for a Raspberry Pi 2 or later. It is not in a signed release yet.
+
+Open in step 3: a bad release on purpose, USB, aarch64 Linux, macos-x86_64, and a Windows helper below the 25 MB budget.
 
 Step 4, the local portal, works (2026-12-20). `mush ui` serves the pages from `web/` (React, TypeScript, Vite) and the API in [portal-api.md](portal-api.md) on 127.0.0.1. The pages are inside the program. A test on the mesh s2 passed: the list of machines with the path, `exec` on Linux and Windows, all file calls with a 3 MB file and a copy from Linux to Windows (same hash), a shell for the default account and for root on Linux and in PowerShell on Windows, the change of the window size, rename, tags, confirm, invite, and close invites. Requests without the token, with a wrong `Host` or with a wrong `Origin` get 401 or 403.
 
 **Remote mode (2026-12-20).** `mush ui --host <name> --access-team <team> --access-aud <aud>` serves the portal behind a Cloudflare Tunnel with Cloudflare Access. Each request needs a valid Access login token (RS256, the keys of the team, `aud`, `iss`, and the time). The pages also need it. The owner uses `mush.femur.dev` for their own mesh; each other owner makes their own tunnel. A test through the tunnel passed: the list of machines and a shell on Linux. [portal-api.md](portal-api.md) gives the setup.
 
-Open in step 4: hardware, disk and uptime facts, the activity log, a change of the rights of a control device, results of `exec` that arrive one machine at a time, a copy of a folder, and the browser portal for a phone.
+**Changes on 2026-12-21:**
+
+- **Files and Transfer.** Files is now one explorer for one machine, with upload by drag from the computer. The new page Transfer has two explorers, arrows and drag between them, and a queue that copies one file at a time. Each side can use a different account. Folders are not copied yet.
+- **A faster list of machines.** The page asks `?quick=1` first ([portal-api.md](portal-api.md)). Machines with an open connection and machines with no news for 10 minutes show their state at once. Only the others show "Checking".
+- **Facts.** Each machine sends its hardware and system to the mesh ([facts.md](facts.md)). The list has the column Hardware, and the detail has the section Hardware. `mush facts` shows the same in the CLI.
+
+Open in step 4: the activity log, a change of the rights of a control device, results of `exec` that arrive one machine at a time, a copy of a folder, and the browser portal for a phone.
 
 **Step 5 works between Windows and Linux (2026-12-20).** The settings and commands:
 
@@ -884,6 +898,19 @@ The optional mailbox is done ([mailbox.md](mailbox.md)): encrypted statements in
 - Faults that the tests found and that are now repaired: the page accepted a browser name that the roster refuses, the page hid the root shell because a session never has `root`, and a mushd could not open a session to its own machine (iroh refuses a dial to its own endpoint; a temporary endpoint now does it).
 
 Open in step 7: a real passkey on a phone and on a laptop at mush.femur.dev, with `cloudflared` on two machines, and the cluster machines on the new version.
+
+### Next steps (decided 2026-12-21)
+
+mush is a personal inventory of compute devices, and a way to reach and manage each of them. Install mush on a new computer, and you can manage it from anywhere. The order:
+
+1. **Facts.** Done in 0.1.3 ([facts.md](facts.md)).
+2. **Builds and capabilities.** Cargo features divide one code base into two builds. **mush-lite** has join, roster, presence, facts, the worker, power and the updater. **mush-full** adds the portal, passkeys, the Access check, the mesh CA and names, the mailbox and `forward`. Each machine puts a short list of its capabilities in its presence record, for example `facts`, `worker` or `portal`. The portal and the CLI then show only the actions that a machine supports, and do not compare version numbers.
+3. **`mush install <package> --tag ...`** installs other software through the package manager of each system: winget, apt or brew. Later the portal of mush-full can be such a package.
+4. **Proof of membership.** A device carries its own signed chain, and each machine keeps the removal list and the root key. Then a small device does not need the full roster.
+5. **mush-leaf.** Separate firmware for an ESP32-S3 with PSRAM or an RP2350. It shares the wire formats and the signed records of `mush-core`. It joins, sends its facts, and does rescue work for a computer beside it: wake, a power or reset relay, and a serial console. The portal flashes it through WebSerial.
+6. **Small apps on the leaf**, as WebAssembly.
+
+Drover stays as it is for now. Later it does only the work on the machines, and mush manages the machines.
 
 Do step 3 before you install mush on all machines. After that, each change can arrive as an update.
 

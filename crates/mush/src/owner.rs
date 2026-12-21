@@ -222,7 +222,7 @@ pub async fn close_invites(node: &Node) -> Result<()> {
     Ok(())
 }
 
-fn ago(ms: u64) -> String {
+pub fn ago(ms: u64) -> String {
     let s = now_ms().saturating_sub(ms) / 1000;
     match s {
         0..=119 => format!("{s} s ago"),

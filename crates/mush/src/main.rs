@@ -4,6 +4,7 @@ mod browser;
 mod certs;
 mod control;
 mod dns;
+mod facts;
 mod install;
 mod mailbox;
 mod names;
@@ -86,6 +87,8 @@ enum Command {
     },
     /// Show the machines
     Ls,
+    /// Show the hardware and the system of the machines, or all facts of one machine
+    Facts { machine: Option<String> },
     /// Open the portal in the browser. It runs on this computer only
     Ui {
         /// The port on 127.0.0.1. The default is 7120, or a free port
@@ -606,6 +609,7 @@ async fn other(p: &Place, command: Command) -> Result<()> {
                 } => owner::invite(&node, uses, hours, tags, wait).await,
                 Command::CloseInvites => owner::close_invites(&node).await,
                 Command::Ls => owner::ls(&node).await,
+                Command::Facts { machine } => facts::show(&node, machine.as_deref()).await,
                 Command::Confirm { machines, all } => owner::confirm(&node, &machines, all).await,
                 Command::Name { machine, new } => owner::rename(&node, &machine, new).await,
                 Command::Set { name, value } => owner::set(&node, &name, &value).await,
@@ -673,6 +677,7 @@ async fn daemon(p: &Place, helper: Option<String>) -> Result<()> {
     });
     // Without a helper, this daemon does not update itself.
     node.set_manual(helper.is_none());
+    tokio::spawn(facts::run(node.clone()));
     if let Some(socket) = &helper {
         tokio::spawn(update::run_daemon(
             node.clone(),

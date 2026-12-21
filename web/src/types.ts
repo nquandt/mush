@@ -28,6 +28,37 @@ export interface Machine {
   version: string | null;
   /** false: `reachable` is a guess from the last news, and `path` is not known yet. */
   checked: boolean;
+  /** The hardware and the system, from the machine itself. null before version 0.1.3. */
+  facts: Facts | null;
+}
+
+export interface Disk {
+  mount: string;
+  fs: string;
+  total: number;
+  free: number;
+  removable: boolean;
+}
+
+export interface Facts {
+  /** When the machine collected the facts, in ms. */
+  at: number;
+  host: string;
+  system: string;
+  kernel: string;
+  arch: string;
+  cpu: string;
+  cores: number;
+  threads: number;
+  memory: number;
+  memory_used: number;
+  swap: number;
+  swap_used: number;
+  disks: Disk[];
+  /** Seconds since 1970. */
+  boot: number;
+  load: [number, number, number];
+  more: Record<string, string>;
 }
 
 export interface Who {

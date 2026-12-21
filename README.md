@@ -3,7 +3,8 @@
 mush connects the machines that one person owns, and it lets that person control them: Windows, macOS, Linux and Raspberry Pi. Each machine runs one small daemon, `mushd`. The owner uses the `mush` CLI or the portal (`mush ui`).
 
 - Add a machine with one command. It shows as "New" until you confirm it.
-- Open a shell, run commands and copy files, as a user or as root.
+- See what each machine is: system, CPU, memory, disks and uptime (`mush facts`).
+- Open a shell, run commands, browse files and copy files between machines, as a user or as root.
 - No leader, no server and no cloud account. Machines find each other through public discovery and connect directly, or through a relay.
 - Each update is signed by the project and approved by the owner. A machine goes back to the old version if the new one does not work.
 - A lost or removed machine cannot connect to the mesh again.
@@ -34,6 +35,7 @@ Each mushd serves the portal on `http://localhost:7120`. Sign in with a passkey.
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): the design, the security rules and the build order.
 - [docs/portal-api.md](docs/portal-api.md): the API of the portal.
+- [docs/facts.md](docs/facts.md): the inventory: what each machine tells the mesh about itself.
 - [docs/doors.md](docs/doors.md): open the portal from other computers: mesh names, Cloudflare Tunnel, Tailscale or your own proxy.
 - [docs/relay.md](docs/relay.md): run your own relay with a token, and stop the public relays.
 - [docs/services.md](docs/services.md): the service socket, for programs that use the mesh.

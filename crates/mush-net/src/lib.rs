@@ -3,6 +3,7 @@
 
 pub mod device;
 pub mod dir;
+pub mod facts;
 pub mod fwd;
 pub mod mailbox;
 pub mod meeting;

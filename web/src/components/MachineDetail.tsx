@@ -2,8 +2,8 @@ import { Suspense, useState } from 'react';
 import { ArrowUpRight, FolderOpen, Pencil, Play, ShieldAlert, Tag, TerminalSquare, Trash2 } from 'lucide-react';
 import { api } from '../api';
 import { useStore } from '../store';
-import type { Machine, Who } from '../types';
-import { ago, go, osLabel, pathOf } from '../util';
+import type { Facts, Machine, Who } from '../types';
+import { ago, bytes, go, osLabel, pathOf, upFor } from '../util';
 import { ConfirmDialog, PathBadge, PromptDialog, StateBadge } from './ui';
 import { LazyTerminal } from './LazyTerminal';
 
@@ -54,6 +54,43 @@ function RemoveDialog({ machine, onClose }: { machine: Machine; onClose: () => v
   );
 }
 
+/** A bar for how full a thing is. The bar shows the used part. */
+function Usage({ used, total, label }: { used: number; total: number; label: string }) {
+  const part = total > 0 ? Math.min(1, used / total) : 0;
+  return (
+    <div className="usage">
+      <span>{bytes(used)} of {bytes(total)} {label}</span>
+      <meter className={part > 0.9 ? 'usage-bar full' : 'usage-bar'} min={0} max={1} value={part}
+        aria-label={`${Math.round(part * 100)}% ${label}`} />
+    </div>
+  );
+}
+
+/** The hardware and the system that the machine sends about itself. */
+function Hardware({ facts: f }: { facts: Facts }) {
+  return (
+    <section aria-label="Hardware" className="hardware">
+      <h3 className="section-title">Hardware</h3>
+      <dl className="dl">
+        <dt>System</dt><dd>{f.system || 'Unknown'}{f.kernel && <span className="muted"> · {f.kernel}</span>}</dd>
+        <dt>CPU</dt><dd>{f.cpu || 'Unknown'}<div className="muted-small">{f.cores} cores, {f.threads} threads, {f.arch}</div></dd>
+        <dt>Memory</dt><dd><Usage used={f.memory_used} total={f.memory} label="used" /></dd>
+        {f.disks.map((d) => (
+          <div key={d.mount} className="dl-row">
+            <dt className="mono">{d.mount}</dt>
+            <dd><Usage used={d.total - d.free} total={d.total} label={`used, ${d.fs}${d.removable ? ', removable' : ''}`} /></dd>
+          </div>
+        ))}
+        <dt>Up for</dt><dd>{upFor(f.boot)}</dd>
+        {f.load.some((l) => l > 0) && <><dt>Load</dt><dd>{f.load.map((l) => l.toFixed(2)).join('  ')}</dd></>}
+        <dt>Host name</dt><dd className="mono">{f.host || 'Unknown'}</dd>
+        {Object.entries(f.more).map(([k, v]) => <div key={k} className="dl-row"><dt>{k}</dt><dd>{v}</dd></div>)}
+      </dl>
+      <div className="muted-small">Collected {ago(f.at)}.</div>
+    </section>
+  );
+}
+
 /**
  * Detail of one machine. `panel` is the side panel beside the list (with the corner
  * arrow to the full page); otherwise the full page with its shell.
@@ -100,6 +137,10 @@ export function MachineDetail({ machine, panel, initialShell }: { machine: Machi
         <dt>Last contact</dt><dd>{ago(machine.heard)}</dd>
         <dt>State</dt><dd>{machine.state === 'ok' ? 'Confirmed' : machine.state === 'new' ? 'Waits for you to confirm' : 'On hold'}</dd>
       </dl>
+
+      {machine.facts ? <Hardware facts={machine.facts} /> : (
+        <p className="muted-small">No hardware facts yet. A machine sends them from version 0.1.3.</p>
+      )}
 
       {machine.state === 'hold' && (
         <p className="note">This machine is on hold. It takes no commands until it is confirmed again.</p>

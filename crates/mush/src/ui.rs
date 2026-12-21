@@ -625,6 +625,30 @@ struct MachineView {
     version: Option<String>,
     /// `path` and `reachable` come from a dial now. If false, they are a guess from the last news.
     checked: bool,
+    /// The last facts record: the hardware and the system. None before version 0.1.3.
+    facts: Option<serde_json::Value>,
+}
+
+/// The facts record for the page. The mesh and the key are elsewhere in the view.
+fn facts_view(f: &mush_net::facts::Facts) -> serde_json::Value {
+    serde_json::json!({
+        "at": f.number,
+        "host": f.host,
+        "system": f.system,
+        "kernel": f.kernel,
+        "arch": f.arch,
+        "cpu": f.cpu,
+        "cores": f.cores,
+        "threads": f.threads,
+        "memory": f.memory,
+        "memory_used": f.memory_used,
+        "swap": f.swap,
+        "swap_used": f.swap_used,
+        "disks": f.disks,
+        "boot": f.boot,
+        "load": f.load,
+        "more": f.more,
+    })
 }
 
 #[derive(Deserialize, Default)]
@@ -686,6 +710,7 @@ async fn machines(
     // The dials can bring news.
     let r = app.node.roster();
     let heard = app.node.heard();
+    let facts = app.node.facts();
     let mut out: Vec<MachineView> = keys
         .iter()
         .filter_map(|k| {
@@ -714,6 +739,7 @@ async fn machines(
                 os: h.map(|h| h.presence.os.clone()),
                 version: h.map(|h| h.presence.version.clone()),
                 checked: !q.quick || known,
+                facts: facts.get(k).map(|h| facts_view(&h.facts)),
             })
         })
         .collect();

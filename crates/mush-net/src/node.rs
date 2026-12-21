@@ -2,6 +2,7 @@
 use crate::{
     FWD, JOIN, OP, SYNC,
     dir::Dir,
+    facts::Facts,
     meeting::{MAX_IDS, Meeting},
     now_ms,
     recover::read_roster,
@@ -132,6 +133,15 @@ impl Net {
     }
 }
 
+/// The last facts record of one machine.
+#[derive(Clone, Debug)]
+pub struct HeardFacts {
+    pub facts: Facts,
+    /// When this device got the record, as milliseconds on its own clock.
+    pub at: u64,
+    bytes: Vec<u8>,
+}
+
 /// The last news from one member.
 #[derive(Clone, Debug)]
 pub struct Heard {
@@ -145,6 +155,9 @@ struct State {
     store: Store,
     meeting: Vec<MeetingKey>,
     heard: HashMap<Key, Heard>,
+    facts: HashMap<Key, HeardFacts>,
+    /// New facts records that are not on the disk yet.
+    facts_unsaved: bool,
     conns: HashMap<usize, (Key, Connection)>,
     /// When to dial a member again after a failure.
     wait: HashMap<Key, (Instant, u32)>,
@@ -221,10 +234,20 @@ impl Node {
                 ))
             })
             .collect();
+        let facts = dir
+            .facts()
+            .into_iter()
+            .filter_map(|(bytes, at)| {
+                let facts = Facts::parse(&bytes, mesh)?;
+                Some((facts.key, HeardFacts { facts, at, bytes }))
+            })
+            .collect();
         let state = State {
             store,
             meeting: dir.meeting()?,
             heard,
+            facts,
+            facts_unsaved: false,
             conns: HashMap::new(),
             wait: HashMap::new(),
             sessions: HashMap::new(),
@@ -603,9 +626,152 @@ impl Node {
     }
 
     pub fn save_presence(&self) -> Result<()> {
-        let st = self.state();
+        let mut st = self.state();
         let list: Vec<_> = st.heard.values().map(|h| (h.bytes.clone(), h.at)).collect();
-        self.0.dir.set_presence(&list)
+        self.0.dir.set_presence(&list)?;
+        if std::mem::take(&mut st.facts_unsaved) {
+            let list: Vec<_> = st.facts.values().map(|h| (h.bytes.clone(), h.at)).collect();
+            self.0.dir.set_facts(&list)?;
+        }
+        Ok(())
+    }
+
+    // ---- facts ----
+
+    /// The last facts record of each machine that is still in the mesh.
+    pub fn facts(&self) -> HashMap<Key, HeardFacts> {
+        let st = self.state();
+        let roster = st.store.roster();
+        st.facts
+            .iter()
+            .filter(|(k, _)| roster.is_member(k))
+            .map(|(k, h)| (*k, h.clone()))
+            .collect()
+    }
+
+    /// Signs the facts of this machine and sends them to the neighbors.
+    /// The mesh, the key and the number come from this device.
+    pub fn publish_facts(&self, mut facts: Facts) -> Result<()> {
+        let key = self.key();
+        let bytes = {
+            let mut st = self.state();
+            let last = st.facts.get(&key).map_or(0, |h| h.facts.number);
+            facts.mesh = st.store.mesh();
+            facts.key = key;
+            facts.number = now_ms().max(last + 1);
+            let bytes = facts.sign(&self.0.me)?;
+            st.facts.insert(
+                key,
+                HeardFacts {
+                    facts,
+                    at: now_ms(),
+                    bytes: bytes.clone(),
+                },
+            );
+            st.facts_unsaved = true;
+            bytes
+        };
+        self.push_facts(vec![(bytes, 0)], None);
+        Ok(())
+    }
+
+    fn add_facts(&self, list: Vec<(Vec<u8>, u64)>) -> Vec<(Vec<u8>, u64)> {
+        let now = now_ms();
+        let mut st = self.state();
+        let State {
+            store,
+            facts,
+            facts_unsaved,
+            ..
+        } = &mut *st;
+        let mut new = Vec::new();
+        for (bytes, age) in list {
+            let Some(f) = Facts::parse(&bytes, store.mesh()) else {
+                continue;
+            };
+            let known = facts
+                .get(&f.key)
+                .is_some_and(|h| h.facts.number >= f.number);
+            if known || !store.roster().is_member(&f.key) {
+                continue;
+            }
+            let at = now.saturating_sub(age.saturating_mul(1000));
+            facts.insert(
+                f.key,
+                HeardFacts {
+                    facts: f,
+                    at,
+                    bytes: bytes.clone(),
+                },
+            );
+            *facts_unsaved = true;
+            new.push((bytes, age));
+        }
+        new
+    }
+
+    fn all_facts(&self) -> Vec<(Vec<u8>, u64)> {
+        let now = now_ms();
+        let st = self.state();
+        let roster = st.store.roster();
+        st.facts
+            .iter()
+            .filter(|(k, _)| roster.is_member(k))
+            .map(|(_, h)| (h.bytes.clone(), now.saturating_sub(h.at) / 1000))
+            .collect()
+    }
+
+    /// True if the member on this connection reads facts messages (version 0.1.3 or newer).
+    fn reads_facts(&self, key: &Key) -> bool {
+        self.state()
+            .heard
+            .get(key)
+            .is_some_and(|h| crate::facts::reads_facts(&h.presence.version))
+    }
+
+    fn push_facts(&self, list: Vec<(Vec<u8>, u64)>, not_to: Option<usize>) {
+        let conns: Vec<(usize, Key, Connection)> = self
+            .state()
+            .conns
+            .iter()
+            .map(|(id, (k, c))| (*id, *k, c.clone()))
+            .collect();
+        let m = Arc::new(Msg::Facts(list));
+        for (id, key, conn) in conns {
+            if Some(id) == not_to || !self.reads_facts(&key) {
+                continue;
+            }
+            let m = m.clone();
+            tokio::spawn(async move {
+                let (mut tx, _rx) = conn.open_bi().await?;
+                send(&mut tx, &*m).await?;
+                tx.finish()?;
+                let _ = timeout(PATIENCE, tx.stopped()).await;
+                anyhow::Ok(())
+            });
+        }
+    }
+
+    /// Gives the own facts record to a new neighbor, and gets the records that it knows.
+    async fn trade_facts(&self, conn: &Connection) -> Result<()> {
+        let own = self.state().facts.get(&self.key()).map(|h| h.bytes.clone());
+        if let Some(bytes) = own {
+            let (mut tx, _rx) = conn.open_bi().await?;
+            send(&mut tx, &Msg::Facts(vec![(bytes, 0)])).await?;
+            tx.finish()?;
+        }
+        self.ask_facts(conn).await
+    }
+
+    /// Gets the facts records that a member knows.
+    async fn ask_facts(&self, conn: &Connection) -> Result<()> {
+        let (mut tx, mut rx) = conn.open_bi().await?;
+        send(&mut tx, &Msg::AskFacts).await?;
+        tx.finish()?;
+        while let Ok(Msg::Facts(list)) = receive::<Msg>(&mut rx).await {
+            self.add_facts(list);
+        }
+        Ok(())
     }
 
     // ---- the side that dials ----
@@ -887,7 +1053,13 @@ impl Node {
         let r = async {
             let conn = self.connect(&key).await?;
             self.sync(&conn).await?;
-            self.ask_presence(&conn).await
+            self.ask_presence(&conn).await?;
+            if self.reads_facts(&key)
+                && let Err(e) = self.trade_facts(&conn).await
+            {
+                debug!("facts of {}: {e:#}", key.short());
+            }
+            anyhow::Ok(())
         };
         match r.await {
             Ok(()) => true,
@@ -1123,6 +1295,17 @@ impl Node {
                 }
             }
             Msg::AskPresence => send(&mut tx, &Msg::Presence(self.all_presence())).await?,
+            Msg::Facts(list) => {
+                let new = self.add_facts(list);
+                if !new.is_empty() {
+                    self.push_facts(new, Some(conn.stable_id()));
+                }
+            }
+            Msg::AskFacts => {
+                for part in self.all_facts().chunks(crate::facts::PER_MESSAGE) {
+                    send(&mut tx, &Msg::Facts(part.to_vec())).await?;
+                }
+            }
             Msg::AskMeeting => send(&mut tx, &Msg::Meeting(self.meeting_key())).await?,
             Msg::AskGenesis => {
                 let genesis = self.state().store.genesis().bytes().to_vec();

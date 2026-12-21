@@ -520,3 +520,78 @@ async fn two_machines_that_are_never_online_together() {
     bucket.0.lock().unwrap().insert(name, vec![1, 2, 3]);
     assert_eq!(round(&b, &bucket, true).await.unwrap().new, 0);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn each_machine_knows_the_facts_of_all() {
+    use mush_net::facts::Facts;
+    let w = World::new("facts");
+    let laptop = w.open("laptop").await;
+    let t = laptop.start_accept();
+    let token = invite(&laptop, 3, vec![laptop.key()]);
+    let mut nodes = vec![];
+    for n in ["a", "b", "c"] {
+        w.join(&token, n).await.unwrap();
+        nodes.push(w.start(n).await);
+    }
+    until("all machines have news from all", 60, || {
+        nodes.iter().all(|(n, _)| n.heard().len() >= 3)
+    })
+    .await;
+    drop(t);
+    laptop.close().await;
+    let sample = |host: &str| Facts {
+        mesh: mush_core::Id([0; 32]),
+        key: Key([0; 32]),
+        number: 0,
+        host: host.into(),
+        system: "Test OS".into(),
+        kernel: "1".into(),
+        arch: "x86_64".into(),
+        cpu: "cpu".into(),
+        cores: 2,
+        threads: 4,
+        memory: 1 << 30,
+        memory_used: 1 << 29,
+        swap: 0,
+        swap_used: 0,
+        disks: vec![],
+        boot: 1,
+        load: [0.0; 3],
+        more: Default::default(),
+    };
+    for (n, _) in &nodes {
+        n.publish_facts(sample(&n.key().short())).unwrap();
+    }
+    until("all machines have the facts of all", 30, || {
+        nodes.iter().all(|(n, _)| n.facts().len() == 3)
+    })
+    .await;
+    let a = nodes[0].0.key();
+    assert_eq!(nodes[2].0.facts()[&a].facts.host, a.short());
+
+    // A new record replaces the old one everywhere.
+    nodes[0].0.publish_facts(sample("renamed")).unwrap();
+    until("all machines have the new record", 30, || {
+        nodes
+            .iter()
+            .all(|(n, _)| n.facts()[&a].facts.host == "renamed")
+    })
+    .await;
+
+    // A machine that was off gets the records from a neighbor when it starts, and keeps them on disk.
+    let (c, tc) = nodes.pop().unwrap();
+    drop(tc);
+    c.close().await;
+    drop(c);
+    std::fs::remove_file(w.path.join("c").join("facts")).unwrap();
+    nodes[1].0.publish_facts(sample("while c was off")).unwrap();
+    let c = w.start("c").await;
+    let b = nodes[1].0.key();
+    until("the machine that was off has the facts", 60, || {
+        c.0.facts()
+            .get(&b)
+            .is_some_and(|h| h.facts.host == "while c was off")
+    })
+    .await;
+    c.0.close().await;
+}

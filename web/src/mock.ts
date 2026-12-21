@@ -1,6 +1,6 @@
 // Dev-only mock of the portal API (docs/portal-api.md). Used with `npm run dev` and `?mock` in the URL.
 // `?mock=401` shows the "no valid key" screen. Not part of the production build.
-import type { Controller, Entry, ExecResult, InviteInfo, Machine, State, Who } from './types';
+import type { Controller, Entry, ExecResult, Facts, InviteInfo, Machine, State, Who } from './types';
 
 const now = Date.now();
 const MIN = 60_000;
@@ -27,15 +27,25 @@ function machine(i: number, m: Partial<Machine> & { name: string }): Machine {
   const key = hex(100 + i);
   return {
     key, short: key.slice(0, 10), tags: [], state: 'ok', code: 'otter-lamp-42', reachable: true,
-    path: 'direct', heard: now - 20_000, os: 'linux x86_64', version: '0.1.0', checked: true, ...m,
+    path: 'direct', heard: now - 20_000, os: 'linux x86_64', version: '0.1.0', checked: true, facts: null, ...m,
+  };
+}
+
+const GB = 1024 ** 3;
+function facts(system: string, cpu: string, cores: number, memGb: number, usedGb: number, diskGb: number, freeGb: number, mount = '/'): Facts {
+  return {
+    at: now - 6 * 60_000, host: 'host', system, kernel: '6.8.0', arch: cpu.includes('Apple') || cpu.includes('Cortex') ? 'aarch64' : 'x86_64',
+    cpu, cores, threads: cores * 2, memory: memGb * GB, memory_used: usedGb * GB, swap: 2 * GB, swap_used: 0,
+    disks: [{ mount, fs: mount === '/' ? 'ext4' : 'NTFS', total: diskGb * GB, free: freeGb * GB, removable: false }],
+    boot: Math.round(now / 1000) - 9 * 86_400, load: mount === '/' ? [0.42, 0.35, 0.3] : [0, 0, 0], more: {},
   };
 }
 
 let machines: Machine[] = [
-  machine(1, { name: 'nas', tags: ['storage', 'linux'], os: 'linux x86_64' }),
-  machine(2, { name: 'pi-kitchen', tags: ['pi', 'linux'], os: 'linux aarch64', path: 'relay' }),
-  machine(3, { name: 'build-01', tags: ['linux', 'ci'], os: 'linux x86_64', version: '0.1.1' }),
-  machine(4, { name: 'win-desk', tags: ['desk'], os: 'windows x86_64' }),
+  machine(1, { name: 'nas', tags: ['storage', 'linux'], os: 'linux x86_64', facts: facts('Debian GNU/Linux 12', 'Intel Core i3-10100', 4, 16, 5, 7400, 820) }),
+  machine(2, { name: 'pi-kitchen', tags: ['pi', 'linux'], os: 'linux aarch64', path: 'relay', facts: facts('Raspberry Pi OS 12', 'Cortex-A76', 4, 8, 2, 58, 31) }),
+  machine(3, { name: 'build-01', tags: ['linux', 'ci'], os: 'linux x86_64', version: '0.1.1', facts: facts('Ubuntu 24.04.1 LTS', 'AMD Ryzen 9 7950X 16-Core Processor', 16, 64, 41, 1900, 600) }),
+  machine(4, { name: 'win-desk', tags: ['desk'], os: 'windows x86_64', facts: facts('Windows 11 Pro', 'AMD Ryzen 5 3600 6-Core Processor', 6, 32, 21, 930, 9, 'C:\\') }),
   machine(5, { name: 'win-media', tags: ['media'], os: 'windows x86_64', path: 'relay', state: 'hold' }),
   machine(6, { name: 'mini-1', tags: ['mac'], os: 'macos aarch64', version: '0.1.1' }),
   machine(7, { name: 'pi-attic', tags: [], os: 'linux aarch64', state: 'new', code: 'charge-three-29' }),

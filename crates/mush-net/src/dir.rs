@@ -128,6 +128,18 @@ impl Dir {
         self.replace("presence", &postcard::to_stdvec(list)?)
     }
 
+    pub fn facts(&self) -> Vec<(Vec<u8>, u64)> {
+        self.read("facts")
+            .ok()
+            .flatten()
+            .and_then(|b| postcard::from_bytes(&b).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn set_facts(&self, list: &[(Vec<u8>, u64)]) -> Result<()> {
+        self.replace("facts", &postcard::to_stdvec(list)?)
+    }
+
     /// A private file of a different part of mush, for example a TLS key.
     pub fn private_file(&self, name: &str) -> Result<Option<Vec<u8>>> {
         self.read(name)

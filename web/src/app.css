@@ -278,6 +278,16 @@ input[type='checkbox'] { width: 18px; height: 18px; margin: 0; accent-color: var
 .dl { margin: 0; display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 8px 12px; }
 .dl dt { color: var(--text-muted); }
 .dl dd { margin: 0; min-width: 0; }
+.dl-row { display: contents; }
+.hardware { display: flex; flex-direction: column; gap: 10px; }
+.section-title { margin: 0; font-size: 15px; line-height: 22px; font-weight: 600; }
+.usage { display: flex; flex-direction: column; gap: 4px; }
+.usage-bar { width: 100%; max-width: 240px; height: 6px; }
+.usage-bar::-webkit-meter-bar { background: var(--surface-sunk); border: 0; border-radius: 3px; height: 6px; }
+.usage-bar::-webkit-meter-optimum-value { background: var(--accent); border-radius: 3px; }
+.usage-bar.full::-webkit-meter-optimum-value { background: var(--danger); }
+.usage-bar::-moz-meter-bar { background: var(--accent); border-radius: 3px; }
+.usage-bar.full::-moz-meter-bar { background: var(--danger); }
 .key-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 
 .actions-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }

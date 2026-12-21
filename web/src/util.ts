@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import type { Machine } from './types';
+import type { Facts, Machine } from './types';
 
 // ---------- routing (hash based: the server only has to serve "/") ----------
 
@@ -138,6 +138,22 @@ export function bytes(n: number): string {
   let i = 0;
   while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
   return `${v < 10 ? v.toFixed(1) : Math.round(v)} ${u[i]}`;
+}
+
+/** "6 cores, 32 GB" for the machine list. */
+export function hardware(f: Facts | null): string | null {
+  if (!f) return null;
+  return `${f.cores || f.threads} ${f.cores === 1 ? 'core' : 'cores'}, ${bytes(f.memory)}`;
+}
+
+/** How long since the boot, from seconds since 1970. */
+export function upFor(boot: number, now = Date.now()): string {
+  if (!boot) return 'Unknown';
+  const m = Math.max(0, Math.round((now / 1000 - boot) / 60));
+  if (m < 120) return `${m} min`;
+  const h = Math.round(m / 60);
+  if (h < 48) return `${h} hours`;
+  return `${Math.round(h / 24)} days`;
 }
 
 export function shortKey(k: string): string {
