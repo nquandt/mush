@@ -455,13 +455,13 @@ async fn b_grant_finish(
 }
 
 /// The portal in mushd. It listens on `127.0.0.1:7120`, or on the address in the setting
-/// `portal.listen`. The setting `portal.listen` = `off` stops it.
+/// `portal.listen`. The value `off` stops it. The environment variable `MUSH_PORTAL_LISTEN`
+/// changes it for one machine.
 pub async fn serve_daemon(node: Node) {
-    let listen = node
-        .roster()
-        .settings
-        .get("portal.listen")
-        .cloned()
+    let listen = std::env::var("MUSH_PORTAL_LISTEN")
+        .ok()
+        .or_else(|| node.roster().settings.get("portal.listen").cloned())
+        .filter(|v| !v.trim().is_empty())
         .unwrap_or_else(|| format!("127.0.0.1:{DEFAULT_PORT}"));
     if listen == "off" {
         return;
@@ -894,9 +894,16 @@ async fn open(app: &App, k: Key, op: &Op) -> Result<Open> {
             let (rx, tx) = link.stream().await?;
             Session::open_order(Box::new(rx), Box::new(tx), &order, op).await
         };
-        let session = timeout(Duration::from_secs(30), start)
-            .await
-            .context("the machine does not start the session")??;
+        let session = match timeout(Duration::from_secs(30), start).await {
+            Ok(Ok(s)) => s,
+            Ok(Err(e)) if link.refused() => {
+                return Err(e.context(
+                    "the machine refuses orders from a browser: it can have a version of mush before 0.2",
+                ));
+            }
+            Ok(Err(e)) => return Err(e),
+            Err(_) => bail!("the machine does not start the session"),
+        };
         return Ok(Open { _link: link, session });
     }
     let mut last = anyhow!("no answer");
@@ -1052,6 +1059,8 @@ async fn list(State(app): State<Shared>, Query(q): Query<PathQuery>) -> Answer<J
     let (mut w, mut _link) = open_worker(&app, k, &who).await?;
     let full = match w.expand(&q.path).await {
         Ok(p) => p,
+        // A machine that accepts orders from a browser knows `Expand`.
+        Err(e) if app.browser => return Err(e.into()),
         Err(_) => {
             // A worker of mush 0.1.0 does not know `Expand`, and it stops.
             (w, _link) = open_worker(&app, k, &who).await?;

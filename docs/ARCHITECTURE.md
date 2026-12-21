@@ -551,7 +551,7 @@ The [design canvas](https://claude.ai/artifact/PJ7WkKGYts3EPYfAUwXV6J) shows the
 
 | Form | How |
 |---|---|
-| **Portal in each mushd** | Each mushd serves the pages on `127.0.0.1:7120`, or on the LAN if the setting `portal.listen` says so. The owner signs in with a passkey. |
+| **Portal in each mushd** | Each mushd serves the pages on `127.0.0.1:7120`. The setting `portal.listen` changes the address for all machines (`off` stops it), and the environment variable `MUSH_PORTAL_LISTEN` changes it for one machine. The owner signs in with a passkey. |
 | **`mush ui`** | The same pages from a control device folder, with no passkey. For the first setup, and for a computer with no browser login. |
 
 **The trust rule stays the same.** A machine key controls no machine, also when its mushd serves the portal. The mushd that serves the page only forwards commands that the browser signed. Each target machine checks the signature itself.
@@ -575,7 +575,16 @@ The page of the portal uses the same grant for `view`. The mushd that serves it 
 #### Add a passkey
 
 1. Open the portal on any machine, and select **Add this browser**. The browser makes a passkey and shows a request with a check code.
-2. Approve the request on a control device with `manage`: `mush device approve <request>` or the Trust page of a session that has `manage`. The control device signs `passkey.add` with the rights.
+2. Approve the request on a control device with `manage`: `mush passkey approve <request>`, and compare the check code. The control device signs `passkey.add` with the rights. A passkey session cannot do this, because it never has `manage`: a passkey cannot sign statements of the roster.
+
+`mush passkey ls` shows the passkeys. `mush passkey rm <name>` removes one, and the portal of each machine refuses its grant when the roster arrives.
+
+#### How the page and mushd talk
+
+- The sign-in has two calls: `/api/b/grant/start` gives the grant to sign, and `/api/b/grant/finish` checks the passkey signature and gives a token. The page sends the token in the header `x-mush-grant`.
+- When a request needs a session on a machine, mushd answers `428` with the orders to sign. The page signs them, and sends the same request again with `x-mush-orders`. A request to many machines, or a copy between two machines, starts only when all its orders are signed, so no machine runs a command two times.
+- A terminal sends the grant and its order in the first message of the WebSocket, because a browser cannot set headers there. `/api/term/need` gives the order to sign first.
+- mushd has no state for a browser. Any mushd accepts the same token, so a door can send the requests of one page to different machines.
 
 A passkey is bound to one domain. A passkey made at `mush.example.com` does not work at a Tailscale name. Add one passkey for each address that you use. `passkey.add` stores the domain and the allowed origins.
 
