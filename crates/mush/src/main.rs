@@ -7,6 +7,7 @@ mod certs;
 mod resolver;
 mod control;
 mod install;
+mod browser;
 mod owner;
 mod passkeys;
 mod sessions;
@@ -664,6 +665,7 @@ async fn daemon(p: &Place, helper: Option<String>) -> Result<()> {
     tokio::spawn(dns::run(node.clone()));
     tokio::spawn(certs::run(node.clone()));
     tokio::spawn(wake::run(node.clone()));
+    tokio::spawn(ui::serve_daemon(node.clone()));
     let result = tokio::select! {
         r = node.start().run() => r,
         r = stop_signal() => r,

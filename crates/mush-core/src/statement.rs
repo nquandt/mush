@@ -47,20 +47,20 @@ impl Caps {
         (Self::MANAGE, "manage"),
     ];
 
-    pub fn has(self, other: Caps) -> bool {
+    pub const fn has(self, other: Caps) -> bool {
         self.0 & other.0 == other.0
     }
 
-    pub fn with(self, other: Caps) -> Caps {
+    pub const fn with(self, other: Caps) -> Caps {
         Caps(self.0 | other.0)
     }
 
     /// Only the rights in both.
-    pub fn and(self, other: Caps) -> Caps {
+    pub const fn and(self, other: Caps) -> Caps {
         Caps(self.0 & other.0)
     }
 
-    pub fn without(self, other: Caps) -> Caps {
+    pub const fn without(self, other: Caps) -> Caps {
         Caps(self.0 & !other.0)
     }
 

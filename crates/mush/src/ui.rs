@@ -2,7 +2,7 @@
 //!
 //! The server listens only on 127.0.0.1. Each start makes a new random token, and the server
 //! checks `Host` and `Origin`, so other web pages and other accounts cannot use it.
-use crate::{Place, owner, update};
+use crate::{Place, browser::{self, Browser}, owner, update};
 use anyhow::{Context, Result, anyhow, bail};
 use axum::{
     Json, Router,
@@ -56,6 +56,8 @@ struct App {
     work: PathBuf,
     /// Only one sign at a time, so two changes do not make a fork in the history.
     sign: tokio::sync::Mutex<()>,
+    /// The portal in mushd: the browser signs with a passkey. This mushd controls nothing.
+    browser: bool,
 }
 
 type Shared = Arc<App>;
@@ -65,12 +67,21 @@ struct Fail(StatusCode, String);
 
 impl IntoResponse for Fail {
     fn into_response(self) -> Response {
+        if self.0 == StatusCode::PRECONDITION_REQUIRED {
+            // The orders that the browser must sign. See `browser`.
+            let need: Value = serde_json::from_str(&self.1).unwrap_or_default();
+            let body = json!({ "error": "sign the orders", "need": need });
+            return (self.0, Json(body)).into_response();
+        }
         (self.0, Json(json!({ "error": self.1 }))).into_response()
     }
 }
 
 impl From<anyhow::Error> for Fail {
     fn from(e: anyhow::Error) -> Fail {
+        if let Some(m) = e.downcast_ref::<browser::Missing>() {
+            return Fail(StatusCode::PRECONDITION_REQUIRED, Value::from(m.0.clone()).to_string());
+        }
         Fail(StatusCode::BAD_GATEWAY, format!("{e:#}"))
     }
 }
@@ -125,6 +136,7 @@ pub async fn run(p: &Place, port: Option<u16>, open: bool, remote: Option<Remote
         remote,
         work: temp.clone(),
         sign: Default::default(),
+        browser: false,
     });
     if let Some((host, _)) = &app.remote {
         println!("The portal listens on http://127.0.0.1:{port} for https://{host}.");
@@ -190,7 +202,15 @@ fn router(app: Shared) -> Router {
         .route("/term", get(term))
         .route("/releases", get(releases))
         .route("/releases/approve", post(approve))
+        .route("/term/need", get(term_need))
         .route_layer(middleware::from_fn_with_state(app.clone(), need_token));
+    // Before the sign-in. Only in mushd.
+    let signin = Router::new()
+        .route("/hello", get(b_hello))
+        .route("/request", post(b_request))
+        .route("/grant/start", post(b_grant_start))
+        .route("/grant/finish", post(b_grant_finish));
+    let api = if app.browser { api.nest("/b", signin) } else { api };
     Router::new()
         .nest("/api", api)
         .fallback(page)
@@ -203,6 +223,29 @@ fn router(app: Shared) -> Router {
 // ---- protection ----
 
 async fn check_origin(State(app): State<Shared>, req: Request, next: Next) -> Response {
+    if app.browser {
+        // Any door can bring the page: a LAN name, a tunnel, a proxy. The API needs a grant in a
+        // header, so other pages cannot use it. A WebSocket must come from the same host.
+        let h = req.headers();
+        let host = h.get(header::HOST).and_then(|v| v.to_str().ok());
+        let origin = h.get(header::ORIGIN).and_then(|v| v.to_str().ok());
+        let same = match (host, origin) {
+            (Some(_), None) => true,
+            (Some(host), Some(o)) => o
+                .split_once("://")
+                .is_some_and(|(_, rest)| rest.eq_ignore_ascii_case(host)),
+            (None, _) => false,
+        };
+        if !same {
+            return Fail(StatusCode::FORBIDDEN, "wrong origin".into()).into_response();
+        }
+        let mut r = next.run(req).await;
+        let h = r.headers_mut();
+        h.insert("x-content-type-options", HeaderValue::from_static("nosniff"));
+        h.insert("x-frame-options", HeaderValue::from_static("DENY"));
+        h.insert("referrer-policy", HeaderValue::from_static("no-referrer"));
+        return r;
+    }
     let good = |v: Option<&HeaderValue>, prefix: &str| {
         v.and_then(|v| v.to_str().ok()).is_none_or(|v| match &app.remote {
             Some((host, _)) => {
@@ -264,6 +307,24 @@ async fn need_login(State(app): State<Shared>, req: Request, next: Next) -> Resp
 }
 
 async fn need_token(State(app): State<Shared>, req: Request, next: Next) -> Response {
+    if app.browser {
+        let path = req.uri().path();
+        // The sign-in has no grant yet. A terminal sends its grant in the first message,
+        // because a browser cannot set headers on a WebSocket.
+        if path.starts_with("/api/b/") || path.starts_with("/b/") || path == "/term" || path == "/api/term" {
+            return next.run(req).await;
+        }
+        let h = req.headers();
+        let text = |n: &str| h.get(n).and_then(|v| v.to_str().ok());
+        return match Browser::from_headers(
+            &app.node,
+            text(browser::GRANT_HEADER),
+            text(browser::ORDERS_HEADER),
+        ) {
+            Ok(b) => browser::BROWSER.scope(Arc::new(b), next.run(req)).await,
+            Err(e) => Fail(StatusCode::UNAUTHORIZED, format!("{e:#}")).into_response(),
+        };
+    }
     if app.remote.is_some() {
         // `need_login` checked the request.
         return next.run(req).await;
@@ -323,6 +384,15 @@ async fn page(State(app): State<Shared>, req: Request) -> Response {
     );
     let sockets = match &app.remote {
         Some((host, _)) => format!("wss://{host}"),
+        None if app.browser => {
+            let host = req
+                .headers()
+                .get(header::HOST)
+                .and_then(|v| v.to_str().ok())
+                .filter(|h| h.chars().all(|c| c.is_ascii_alphanumeric() || ".-:[]".contains(c)))
+                .unwrap_or("localhost");
+            format!("wss://{host} ws://{host}")
+        }
         None => "ws://127.0.0.1:* ws://localhost:*".into(),
     };
     if let Ok(v) = HeaderValue::from_str(&format!(
@@ -334,9 +404,101 @@ async fn page(State(app): State<Shared>, req: Request) -> Response {
     r
 }
 
+// ---- the sign-in of a browser, in mushd ----
+
+/// The domain of the page, for the passkey: the `Host` without the port.
+fn rp_of(h: &axum::http::HeaderMap) -> Answer<String> {
+    let host = h
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(|| bad("no host"))?;
+    let rp = match host.rsplit_once(':') {
+        Some((name, port)) if !name.ends_with(']') && port.chars().all(|c| c.is_ascii_digit()) => name,
+        _ => host,
+    };
+    Ok(rp.to_ascii_lowercase())
+}
+
+async fn b_hello(State(app): State<Shared>, headers: axum::http::HeaderMap) -> Answer<Json<Value>> {
+    Ok(Json(browser::hello(&app.node, &rp_of(&headers)?)))
+}
+
+async fn b_request(
+    State(app): State<Shared>,
+    headers: axum::http::HeaderMap,
+    Json(b): Json<browser::RequestBody>,
+) -> Answer<Json<Value>> {
+    let origin = headers
+        .get(header::ORIGIN)
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(|| bad("no origin"))?;
+    let v = browser::request(&app.node, &rp_of(&headers)?, origin, &b).map_err(|e| bad(format!("{e:#}")))?;
+    Ok(Json(v))
+}
+
+#[derive(Deserialize)]
+struct GrantStart {
+    session: String,
+}
+
+async fn b_grant_start(State(app): State<Shared>, Json(b): Json<GrantStart>) -> Answer<Json<Value>> {
+    Ok(Json(browser::grant_start(&app.node, &b.session).map_err(|e| bad(format!("{e:#}")))?))
+}
+
+async fn b_grant_finish(
+    State(app): State<Shared>,
+    Json(b): Json<browser::GrantBody>,
+) -> Answer<Json<Value>> {
+    let v = browser::grant_finish(&app.node, &b)
+        .map_err(|e| Fail(StatusCode::UNAUTHORIZED, format!("{e:#}")))?;
+    Ok(Json(v))
+}
+
+/// The portal in mushd. It listens on `127.0.0.1:7120`, or on the address in the setting
+/// `portal.listen`. The setting `portal.listen` = `off` stops it.
+pub async fn serve_daemon(node: Node) {
+    let listen = node
+        .roster()
+        .settings
+        .get("portal.listen")
+        .cloned()
+        .unwrap_or_else(|| format!("127.0.0.1:{DEFAULT_PORT}"));
+    if listen == "off" {
+        return;
+    }
+    let listener = match TcpListener::bind(listen.as_str()).await {
+        Ok(l) => l,
+        Err(e) => {
+            tracing::info!("the portal cannot use {listen}: {e}");
+            return;
+        }
+    };
+    let work = std::env::temp_dir().join(format!("mush-portal-{}", node.key().short()));
+    let _ = std::fs::remove_dir_all(&work);
+    if let Err(e) = std::fs::create_dir_all(&work) {
+        tracing::info!("the portal has no temporary folder: {e}");
+        return;
+    }
+    let port = listener.local_addr().map(|a| a.port()).unwrap_or(DEFAULT_PORT);
+    let app = Arc::new(App {
+        ep: node.endpoint().clone(),
+        node,
+        token: String::new(),
+        port,
+        remote: None,
+        work,
+        sign: Default::default(),
+        browser: true,
+    });
+    tracing::info!("the portal listens on {listen}");
+    if let Err(e) = axum::serve(listener, router(app)).await {
+        tracing::info!("the portal stopped: {e}");
+    }
+}
+
 // ---- the mesh ----
 
-fn cap_names(c: Caps) -> Vec<&'static str> {
+pub fn cap_names(c: Caps) -> Vec<&'static str> {
     [
         (Caps::VIEW, "view"),
         (Caps::USER, "user"),
@@ -351,6 +513,17 @@ fn cap_names(c: Caps) -> Vec<&'static str> {
 
 async fn state(State(app): State<Shared>) -> Json<Value> {
     let r = app.node.roster();
+    if let Some(b) = browser::current() {
+        let name = r.passkeys.get(&b.grant.grant.passkey).map(|p| p.name.clone());
+        let here = r.machines.get(&app.node.key()).map(|m| m.name.clone());
+        return Json(json!({
+            "version": env!("CARGO_PKG_VERSION"),
+            "mesh": { "name": r.name, "id": r.mesh.to_string() },
+            "me": { "key": null, "name": name, "caps": cap_names(b.caps), "passkey": true },
+            "served_by": here,
+            "until": b.grant.grant.not_after,
+        }));
+    }
     let me = app.node.key();
     let name = r.controllers.get(&me).map(|c| c.name.clone());
     Json(json!({
@@ -361,6 +534,18 @@ async fn state(State(app): State<Shared>) -> Json<Value> {
 }
 
 fn need(app: &App, caps: Caps) -> Answer<()> {
+    if app.browser {
+        let have = browser::current().map_or(Caps::NONE, |b| b.caps);
+        if have.has(caps) {
+            return Ok(());
+        }
+        let why = if caps.has(Caps::MANAGE) {
+            "a passkey session cannot change the roster: use `mush ui` or a command on a control device"
+        } else {
+            "the passkey does not have this right"
+        };
+        return Err(Fail(StatusCode::FORBIDDEN, why.into()));
+    }
     owner::need(&app.node, caps).map_err(|e| Fail(StatusCode::FORBIDDEN, format!("{e:#}")))
 }
 
@@ -701,6 +886,19 @@ struct Open {
 
 /// Opens a session. If the machine does not know this device yet, it syncs and tries again.
 async fn open(app: &App, k: Key, op: &Op) -> Result<Open> {
+    if app.browser {
+        let b = browser::current().context("sign in with a passkey")?;
+        let order = b.take(&app.node, &k, op)?;
+        let link = app.node.open_session(&k).await?;
+        let start = async {
+            let (rx, tx) = link.stream().await?;
+            Session::open_order(Box::new(rx), Box::new(tx), &order, op).await
+        };
+        let session = timeout(Duration::from_secs(30), start)
+            .await
+            .context("the machine does not start the session")??;
+        return Ok(Open { _link: link, session });
+    }
     let mut last = anyhow!("no answer");
     for attempt in 0..2 {
         let d = Dialer::from_node(&app.node, app.ep.clone());
@@ -758,23 +956,32 @@ async fn exec(State(app): State<Shared>, Json(b): Json<ExecBody>) -> Answer<Json
     let who = b.who.who();
     let limit = Arc::new(Semaphore::new(AT_ONCE));
     let mut tasks = JoinSet::new();
-    for k in keys {
-        let command = if is_windows(&app, &k) {
-            vec!["cmd".into(), "/c".into(), b.command.clone()]
-        } else {
-            vec!["sh".into(), "-c".into(), b.command.clone()]
-        };
-        let op = Op {
-            who: who.clone(),
-            what: What::Run {
+    let ops: Vec<(Key, Op)> = keys
+        .into_iter()
+        .map(|k| {
+            let command = if is_windows(&app, &k) {
+                vec!["cmd".into(), "/c".into(), b.command.clone()]
+            } else {
+                vec!["sh".into(), "-c".into(), b.command.clone()]
+            };
+            let what = What::Run {
                 command,
                 dir: None,
                 window: None,
                 term: None,
-            },
-        };
-        let (app, limit) = (app.clone(), limit.clone());
-        tasks.spawn(async move {
+            };
+            (k, Op { who: who.clone(), what })
+        })
+        .collect();
+    // A browser signs all the orders first, so that no machine runs the command two times.
+    let signer = browser::current();
+    if let Some(s) = &signer {
+        let list: Vec<(Key, &Op)> = ops.iter().map(|(k, op)| (*k, op)).collect();
+        s.ready(&app.node, &list)?;
+    }
+    for (k, op) in ops {
+        let (app, limit, signer) = (app.clone(), limit.clone(), signer.clone());
+        let task = async move {
             let _place = limit.acquire().await;
             let started = Instant::now();
             let work = async {
@@ -795,7 +1002,11 @@ async fn exec(State(app): State<Shared>, Json(b): Json<ExecBody>) -> Answer<Json
                     "stdout": "", "stderr": "",
                 }),
             }
-        });
+        };
+        match signer {
+            Some(s) => tasks.spawn(browser::BROWSER.scope(s, task)),
+            None => tasks.spawn(task),
+        };
     }
     let mut out = vec![];
     while let Some(r) = tasks.join_next().await {
@@ -1009,6 +1220,10 @@ struct CopyBody {
 /// Copies through this computer. A direct copy between the two machines is for later.
 async fn copy(State(app): State<Shared>, Json(b): Json<CopyBody>) -> Answer<Json<Value>> {
     let (from, to) = (key(&b.from.key)?, key(&b.to.key)?);
+    if let Some(s) = browser::current() {
+        let op = worker(b.who.who());
+        s.ready(&app.node, &[(from, &op), (to, &op)])?;
+    }
     let temp = Temp::new(&app)?;
     let file = {
         let (mut w, _link) = open_worker(&app, from, &b.who).await?;
@@ -1032,27 +1247,76 @@ struct TermQuery {
     user: Option<String>,
 }
 
+impl TermQuery {
+    fn op(&self) -> Op {
+        let who = WhoJson {
+            root: self.root,
+            user: self.user.clone(),
+        };
+        let window = (self.cols.unwrap_or(80).max(10), self.rows.unwrap_or(24).max(4));
+        Op {
+            who: who.who(),
+            what: What::Run {
+                command: vec![],
+                dir: None,
+                window: Some(window),
+                term: Some("xterm-256color".into()),
+            },
+        }
+    }
+}
+
+/// For a browser: the order of a terminal, to sign before it opens the WebSocket.
+async fn term_need(State(app): State<Shared>, Query(q): Query<TermQuery>) -> Answer<Json<Value>> {
+    let k = key(&q.key)?;
+    let s = browser::current().ok_or_else(|| bad("only for a passkey session"))?;
+    match s.ready(&app.node, &[(k, &q.op())]) {
+        Ok(()) => Ok(Json(json!({ "need": [] }))),
+        Err(e) => match e.downcast::<browser::Missing>() {
+            Ok(m) => Ok(Json(json!({ "need": m.0 }))),
+            Err(e) => Err(e.into()),
+        },
+    }
+}
+
+/// The first message of a terminal from a browser: the grant and the signed order.
+#[derive(Deserialize)]
+struct TermStart {
+    grant: String,
+    orders: String,
+}
+
 async fn term(
     State(app): State<Shared>,
     Query(q): Query<TermQuery>,
     ws: WebSocketUpgrade,
 ) -> Answer<Response> {
     let k = key(&q.key)?;
-    let who = WhoJson {
-        root: q.root,
-        user: q.user.clone(),
-    };
-    let window = (q.cols.unwrap_or(80).max(10), q.rows.unwrap_or(24).max(4));
-    let op = Op {
-        who: who.who(),
-        what: What::Run {
-            command: vec![],
-            dir: None,
-            window: Some(window),
-            term: Some("xterm-256color".into()),
-        },
-    };
-    Ok(ws.on_upgrade(move |socket| async move {
+    let op = q.op();
+    Ok(ws.on_upgrade(move |mut socket| async move {
+        if app.browser {
+            let end = |e: String| Message::Text(json!({ "error": e }).to_string().into());
+            let first = match timeout(Duration::from_secs(30), socket.recv()).await {
+                Ok(Some(Ok(Message::Text(t)))) => serde_json::from_str::<TermStart>(&t).ok(),
+                _ => None,
+            };
+            let Some(first) = first else {
+                let _ = socket.send(end("the page did not sign in".into())).await;
+                return;
+            };
+            let b = match Browser::from_headers(&app.node, Some(&first.grant), Some(&first.orders)) {
+                Ok(b) => Arc::new(b),
+                Err(e) => {
+                    let _ = socket.send(end(format!("{e:#}"))).await;
+                    return;
+                }
+            };
+            let work = terminal(&app, k, &op, socket);
+            if let Err(e) = browser::BROWSER.scope(b, work).await {
+                tracing::debug!("terminal: {e:#}");
+            }
+            return;
+        }
         if let Err(e) = terminal(&app, k, &op, socket).await {
             tracing::debug!("terminal: {e:#}");
         }
