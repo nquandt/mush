@@ -340,6 +340,17 @@ impl Node {
         keys.into_iter().collect()
     }
 
+    /// The members with an open connection, and true if its path is direct (not a relay).
+    pub fn open_paths(&self) -> HashMap<Key, bool> {
+        let mut out: HashMap<Key, bool> = HashMap::new();
+        for (k, c) in self.state().conns.values() {
+            let direct = crate::session::is_direct(c);
+            let e = out.entry(*k).or_insert(false);
+            *e = *e || direct;
+        }
+        out
+    }
+
     /// A program on this machine offers `name` on a local TCP port. Only one program can offer
     /// a name. False if a different program has it.
     pub fn offer_service(&self, name: &str, port: u16) -> bool {

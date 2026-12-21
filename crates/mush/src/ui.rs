@@ -636,6 +636,8 @@ struct MachinesQuery {
 
 /// A machine that sent news in this time is probably on.
 const RECENT_MS: u64 = 3 * 60 * 1000;
+/// A machine that sent no news in this time is off. The quick answer does not wait for a dial.
+const OFF_MS: u64 = 10 * 60 * 1000;
 
 async fn machines(
     State(app): State<Shared>,
@@ -652,8 +654,14 @@ async fn machines(
     let limit = Arc::new(Semaphore::new(AT_ONCE));
     let mut dials = JoinSet::new();
     let here = app.node.key();
+    // An open connection gives the path at once: no dial for these machines.
+    let open = app.node.open_paths();
     // This machine needs no dial: the page shows it as "This machine".
-    for k in keys.iter().copied().filter(|k| !q.quick && *k != here) {
+    for k in keys
+        .iter()
+        .copied()
+        .filter(|k| !q.quick && *k != here && !open.contains_key(k))
+    {
         let (node, limit) = (app.node.clone(), limit.clone());
         dials.spawn(async move {
             let _place = limit.acquire().await;
@@ -668,7 +676,10 @@ async fn machines(
             (k, path)
         });
     }
-    let mut paths = HashMap::new();
+    let mut paths: HashMap<Key, Option<&'static str>> = open
+        .iter()
+        .map(|(k, direct)| (*k, Some(if *direct { "direct" } else { "relay" })))
+        .collect();
     while let Some(Ok((k, p))) = dials.join_next().await {
         paths.insert(k, p);
     }
@@ -681,7 +692,10 @@ async fn machines(
             let m = r.machines.get(k)?;
             let h = heard.get(k);
             let path = paths.get(k).copied().flatten();
-            let recent = h.is_some_and(|h| now_ms().saturating_sub(h.at) < RECENT_MS);
+            let age = h.map(|h| now_ms().saturating_sub(h.at));
+            let recent = age.is_some_and(|a| a < RECENT_MS);
+            // Known without a dial: an open connection, or no news for a long time.
+            let known = *k == here || open.contains_key(k) || age.is_none_or(|a| a >= OFF_MS);
             Some(MachineView {
                 key: k.to_string(),
                 short: k.short(),
@@ -694,12 +708,12 @@ async fn machines(
                     MachineState::Removed => return None,
                 },
                 code: owner::machine_code(k),
-                reachable: *k == here || if q.quick { recent } else { path.is_some() },
+                reachable: *k == here || path.is_some() || (q.quick && !known && recent),
                 path,
                 heard: h.map(|h| h.at),
                 os: h.map(|h| h.presence.os.clone()),
                 version: h.map(|h| h.presence.version.clone()),
-                checked: !q.quick,
+                checked: !q.quick || known,
             })
         })
         .collect();
@@ -1318,14 +1332,18 @@ struct CopyBody {
     to: Side,
     #[serde(default)]
     who: WhoJson,
+    /// The account on the target machine. Without it, `who` is used on both machines.
+    #[serde(default)]
+    to_who: Option<WhoJson>,
 }
 
 /// Copies through this computer. A direct copy between the two machines is for later.
 async fn copy(State(app): State<Shared>, Json(b): Json<CopyBody>) -> Answer<Json<Value>> {
     let (from, to) = (key(&b.from.key)?, key(&b.to.key)?);
+    let to_who = b.to_who.clone().unwrap_or_else(|| b.who.clone());
     if let Some(s) = browser::current() {
-        let op = worker(b.who.who());
-        s.ready(&app.node, &[(from, &op), (to, &op)])?;
+        let (op_from, op_to) = (worker(b.who.who()), worker(to_who.who()));
+        s.ready(&app.node, &[(from, &op_from), (to, &op_to)])?;
     }
     let temp = Temp::new(&app)?;
     let file = {
@@ -1335,7 +1353,7 @@ async fn copy(State(app): State<Shared>, Json(b): Json<CopyBody>) -> Answer<Json
         }
         w.download(&b.from.path, &temp.0, |_, _| {}).await?
     };
-    let (mut w, _link) = open_worker(&app, to, &b.who).await?;
+    let (mut w, _link) = open_worker(&app, to, &to_who).await?;
     let wrote = w.upload(&file, &b.to.path, |_, _| {}).await?;
     Ok(Json(json!({ "path": wrote })))
 }

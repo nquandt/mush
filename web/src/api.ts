@@ -137,8 +137,8 @@ export const api = {
     postJson('/api/files/remove', { key, path, all, who: whoJson(who) }),
   renameFile: (key: string, from: string, to: string, who: Who) =>
     postJson('/api/files/rename', { key, from, to, who: whoJson(who) }),
-  copy: (from: { key: string; path: string }, to: { key: string; path: string }, who: Who) =>
-    postJson('/api/files/copy', { from, to, who: whoJson(who) }),
+  copy: (from: { key: string; path: string }, to: { key: string; path: string }, who: Who, toWho: Who = who) =>
+    postJson('/api/files/copy', { from, to, who: whoJson(who), to_who: whoJson(toWho) }),
 
   releases: () => getJson<Releases>('/api/releases'),
   approve: (version: string | null) => postJson('/api/releases/approve', { version }),

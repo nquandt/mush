@@ -1,6 +1,6 @@
 import { Suspense, useEffect, useState } from 'react';
 import {
-  FolderOpen, KeyRound, Menu, Monitor, Moon, Package, Server, Sun, Terminal as TermIcon, X,
+  ArrowLeftRight, FolderOpen, KeyRound, Menu, Monitor, Moon, Package, Server, Sun, Terminal as TermIcon, X,
 } from 'lucide-react';
 import { useStore } from './store';
 import { go, useNarrow, useRoute, useTheme, type Route, type ThemeChoice } from './util';
@@ -8,6 +8,7 @@ import { MachinesPage } from './pages/Machines';
 import { MachinePage } from './pages/MachinePage';
 import { RunPage } from './pages/Run';
 import { FilesPage } from './pages/Files';
+import { TransferPage } from './pages/Transfer';
 import { TrustPage } from './pages/Trust';
 import { ReleasesPage } from './pages/Releases';
 import { SignIn } from './components/SignIn';
@@ -16,13 +17,14 @@ import { forget, grant, passkeyHello } from './passkey';
 const NAV = [
   { id: 'machines', label: 'Machines', icon: Server, href: '#/machines' },
   { id: 'files', label: 'Files', icon: FolderOpen, href: '#/files' },
+  { id: 'transfer', label: 'Transfer', icon: ArrowLeftRight, href: '#/transfer' },
   { id: 'run', label: 'Run', icon: TermIcon, href: '#/run' },
   { id: 'trust', label: 'Trust', icon: KeyRound, href: '#/trust' },
   { id: 'releases', label: 'Releases', icon: Package, href: '#/releases' },
 ] as const;
 
 const TITLES: Record<Route['page'], string> = {
-  machines: 'Machines', machine: 'Machine', files: 'Files', run: 'Run', trust: 'Trust', releases: 'Releases',
+  machines: 'Machines', machine: 'Machine', files: 'Files', transfer: 'Transfer', run: 'Run', trust: 'Trust', releases: 'Releases',
 };
 
 function activeNav(r: Route) {
@@ -88,6 +90,7 @@ function Page({ route }: { route: Route }) {
   switch (route.page) {
     case 'machine': return <MachinePage machineKey={route.key!} />;
     case 'files': return <FilesPage route={route} />;
+    case 'transfer': return <TransferPage route={route} />;
     case 'run': return <RunPage route={route} />;
     case 'trust': return <TrustPage />;
     case 'releases': return <ReleasesPage />;

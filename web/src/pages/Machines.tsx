@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ChevronRight, FolderOpen, Play, Plus, RefreshCw } from 'lucide-react';
+import { ArrowLeftRight, ChevronRight, FolderOpen, Play, Plus, RefreshCw } from 'lucide-react';
 import { api } from '../api';
 import { useStore } from '../store';
 import type { Machine } from '../types';
@@ -154,12 +154,18 @@ export function MachinesPage() {
               <button type="button" className="btn btn-primary" onClick={() => go('/run')}>
                 <Play size={16} aria-hidden />Run a command
               </button>
-              <button type="button" className="btn" onClick={() => {
-                const [a, b] = sel;
-                go(`/files?a=${encodeURIComponent(a)}${b ? `&b=${encodeURIComponent(b)}` : ''}`);
-              }}>
-                <FolderOpen size={16} aria-hidden />Files
-              </button>
+              {sel.length === 1 ? (
+                <button type="button" className="btn" onClick={() => go(`/files?a=${encodeURIComponent(sel[0])}`)}>
+                  <FolderOpen size={16} aria-hidden />Files
+                </button>
+              ) : (
+                <button type="button" className="btn" onClick={() => {
+                  const [a, b] = sel;
+                  go(`/transfer?a=${encodeURIComponent(a)}&b=${encodeURIComponent(b)}`);
+                }}>
+                  <ArrowLeftRight size={16} aria-hidden />Transfer
+                </button>
+              )}
               {selNew.length > 0 && can('manage') && (
                 <button type="button" className="btn" onClick={async () => {
                   try {

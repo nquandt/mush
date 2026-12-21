@@ -4,7 +4,7 @@ import type { Machine } from './types';
 // ---------- routing (hash based: the server only has to serve "/") ----------
 
 export interface Route {
-  page: 'machines' | 'machine' | 'files' | 'run' | 'trust' | 'releases';
+  page: 'machines' | 'machine' | 'files' | 'transfer' | 'run' | 'trust' | 'releases';
   key?: string;
   params: URLSearchParams;
 }
@@ -18,6 +18,7 @@ function parseRoute(): Route {
     case 'machines':
       return parts[1] ? { page: 'machine', key: parts[1], params } : { page: 'machines', params };
     case 'files':
+    case 'transfer':
     case 'run':
     case 'trust':
     case 'releases':
