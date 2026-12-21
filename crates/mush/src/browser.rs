@@ -12,9 +12,7 @@ use anyhow::{Context, Result};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
 use mush_core::{
     Caps, Key,
-    passkey::{
-        Assertion, Grant, MAX_SESSION_MS, Order, Proof, Request, SignedGrant, SignedOrder,
-    },
+    passkey::{Assertion, Grant, MAX_SESSION_MS, Order, Proof, Request, SignedGrant, SignedOrder},
 };
 use mush_net::{Node, now_ms};
 use mush_ops::{Op, seal::op_hash};
@@ -176,8 +174,11 @@ impl Browser {
 }
 
 fn parse_orders(text: &str) -> Result<Vec<Given>> {
-    let bytes = B64.decode(text.trim()).context("the orders are not correct")?;
-    let list: Vec<GivenJson> = serde_json::from_slice(&bytes).context("the orders are not correct")?;
+    let bytes = B64
+        .decode(text.trim())
+        .context("the orders are not correct")?;
+    let list: Vec<GivenJson> =
+        serde_json::from_slice(&bytes).context("the orders are not correct")?;
     if list.len() > 1000 {
         anyhow::bail!("too many orders");
     }

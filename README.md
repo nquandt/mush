@@ -37,6 +37,7 @@ Each mushd serves the portal on `http://localhost:7120`. Sign in with a passkey.
 - [docs/doors.md](docs/doors.md): open the portal from other computers: mesh names, Cloudflare Tunnel, Tailscale or your own proxy.
 - [docs/relay.md](docs/relay.md): run your own relay with a token, and stop the public relays.
 - [docs/services.md](docs/services.md): the service socket, for programs that use the mesh.
+- [docs/mailbox.md](docs/mailbox.md): the service socket, for programs that use the mesh.
 
 ## Build
 

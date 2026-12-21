@@ -576,7 +576,10 @@ pub async fn wake(p: &Place, machine: &str) -> Result<i32> {
         })
         .collect();
     others.sort_by_key(|o| std::cmp::Reverse(o.3));
-    let list = wake::helpers(&target, others.iter().map(|(n, l, a, _)| (n.as_str(), &l[..], *a)));
+    let list = wake::helpers(
+        &target,
+        others.iter().map(|(n, l, a, _)| (n.as_str(), &l[..], *a)),
+    );
     if list.is_empty() {
         return Err(wake::none_near(machine));
     }
@@ -625,4 +628,3 @@ mod tests {
         }
     }
 }
-

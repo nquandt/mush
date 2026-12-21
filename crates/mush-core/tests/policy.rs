@@ -3,7 +3,13 @@ use mush_core::{policy, statement::join, *};
 
 fn setting(store: &mut Store, by: &Secret, name: &str, value: &str) {
     store
-        .sign(by, Kind::Setting { name: name.into(), value: value.into() })
+        .sign(
+            by,
+            Kind::Setting {
+                name: name.into(),
+                value: value.into(),
+            },
+        )
         .unwrap();
 }
 
@@ -15,7 +21,12 @@ fn the_policy_permits_only_what_the_rules_say() {
     store
         .sign(
             &root,
-            Kind::InviteOpen { key: invite.public(), uses: 10, not_after: u64::MAX, tags: vec!["desk".into()] },
+            Kind::InviteOpen {
+                key: invite.public(),
+                uses: 10,
+                not_after: u64::MAX,
+                tags: vec!["desk".into()],
+            },
         )
         .unwrap();
     let mut enter = |name: &str| {
@@ -27,11 +38,21 @@ fn the_policy_permits_only_what_the_rules_say() {
     let (laptop, desk2, nas) = (enter("laptop"), enter("desk2"), enter("nas"));
     // A machine joins with the tags of the invite. Give nas other tags.
     store
-        .sign(&root, Kind::MachineLabel { key: nas, name: None, tags: Some(vec!["store".into()]) })
+        .sign(
+            &root,
+            Kind::MachineLabel {
+                key: nas,
+                name: None,
+                tags: Some(vec!["store".into()]),
+            },
+        )
         .unwrap();
 
     let r = store.roster();
-    assert!(!policy::allows(r, &laptop, &nas, 443), "the default is no access");
+    assert!(
+        !policy::allows(r, &laptop, &nas, 443),
+        "the default is no access"
+    );
     assert_eq!(policy::suffix(r), None);
 
     setting(&mut store, &root, "allow.web", "tag:desk nas 443,8000-8010");
@@ -41,13 +62,19 @@ fn the_policy_permits_only_what_the_rules_say() {
     assert!(policy::allows(r, &laptop, &nas, 443));
     assert!(policy::allows(r, &desk2, &nas, 8005));
     assert!(!policy::allows(r, &laptop, &nas, 22));
-    assert!(!policy::allows(r, &nas, &laptop, 443), "a rule does not permit the reverse");
+    assert!(
+        !policy::allows(r, &nas, &laptop, 443),
+        "a rule does not permit the reverse"
+    );
     assert!(!policy::allows(r, &laptop, &desk2, 443));
     let reach = policy::reachable(r, &laptop);
     assert_eq!(reach.keys().collect::<Vec<_>>(), [&nas]);
 
     assert_eq!(policy::suffix(r).as_deref(), Some("home.internal"));
-    assert_eq!(policy::full_name(r, &nas).as_deref(), Some("nas.home.internal"));
+    assert_eq!(
+        policy::full_name(r, &nas).as_deref(),
+        Some("nas.home.internal")
+    );
     assert_eq!(policy::machine_of(r, "NAS.home.internal."), Some(nas));
     assert_eq!(policy::machine_of(r, "nas.other.internal"), None);
     assert_eq!(policy::machine_of(r, "xnas.home.internal"), None);
@@ -57,7 +84,10 @@ fn the_policy_permits_only_what_the_rules_say() {
     let mut ips: Vec<_> = a.values().collect();
     ips.dedup();
     assert_eq!(ips.len(), 3);
-    assert!(a.values().all(|ip| ip.octets()[0] == 127 && (64..128).contains(&ip.octets()[1])));
+    assert!(
+        a.values()
+            .all(|ip| ip.octets()[0] == 127 && (64..128).contains(&ip.octets()[1]))
+    );
 
     // A removed rule has no effect.
     setting(&mut store, &root, "allow.web", "");

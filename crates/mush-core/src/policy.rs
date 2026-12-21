@@ -65,7 +65,8 @@ impl Rule {
         let [from, to, ports] = parts[..] else {
             return Err("write a rule as <from> <to> <ports>, for example tag:desk nas 443".into());
         };
-        let who = |t: &str| Who::parse(t).ok_or(format!("\"{t}\" is not *, tag:<tag> or a machine name"));
+        let who =
+            |t: &str| Who::parse(t).ok_or(format!("\"{t}\" is not *, tag:<tag> or a machine name"));
         let (ports, services) = parse_ports(ports)?;
         Ok(Rule {
             from: who(from)?,
@@ -136,9 +137,9 @@ pub fn allows(roster: &Roster, from: &Key, to: &Key, port: u16) -> bool {
 /// Can `from` open a stream to the service `name` on `to`?
 pub fn allows_service(roster: &Roster, from: &Key, to: &Key, name: &str) -> bool {
     from != to
-        && rules(roster)
-            .iter()
-            .any(|r| r.has_service(name) && r.from.matches(roster, from) && r.to.matches(roster, to))
+        && rules(roster).iter().any(|r| {
+            r.has_service(name) && r.from.matches(roster, from) && r.to.matches(roster, to)
+        })
 }
 
 /// The ports that `from` can open on each other machine.
@@ -148,7 +149,11 @@ pub fn reachable(roster: &Roster, from: &Key) -> BTreeMap<Key, Vec<(u16, u16)>> 
         .filter(|r| r.from.matches(roster, from))
         .collect();
     let mut out = BTreeMap::new();
-    for key in roster.machines.keys().filter(|k| *k != from && roster.is_machine(k)) {
+    for key in roster
+        .machines
+        .keys()
+        .filter(|k| *k != from && roster.is_machine(k))
+    {
         let ports: Vec<(u16, u16)> = mine
             .iter()
             .filter(|r| r.to.matches(roster, key))
@@ -163,7 +168,12 @@ pub fn reachable(roster: &Roster, from: &Key) -> BTreeMap<Key, Vec<(u16, u16)>> 
 
 /// The name ending, in lower case, if the owner set it on.
 pub fn suffix(roster: &Roster) -> Option<String> {
-    let s = roster.settings.get(NAMES)?.trim().trim_matches('.').to_lowercase();
+    let s = roster
+        .settings
+        .get(NAMES)?
+        .trim()
+        .trim_matches('.')
+        .to_lowercase();
     good_suffix(&s).then_some(s)
 }
 
@@ -174,7 +184,10 @@ pub fn good_suffix(s: &str) -> bool {
 /// The full name of a machine, for example `nas.home.internal`.
 pub fn full_name(roster: &Roster, key: &Key) -> Option<String> {
     let suffix = suffix(roster)?;
-    let m = roster.machines.get(key).filter(|_| roster.is_machine(key))?;
+    let m = roster
+        .machines
+        .get(key)
+        .filter(|_| roster.is_machine(key))?;
     Some(format!("{}.{suffix}", m.name))
 }
 
@@ -195,7 +208,11 @@ pub fn machine_of(roster: &Roster, name: &str) -> Option<Key> {
 /// place if two keys get the same one.
 pub fn local_addresses(roster: &Roster) -> BTreeMap<Key, Ipv4Addr> {
     const SIZE: u32 = 1 << 22;
-    let mut keys: Vec<&Key> = roster.machines.keys().filter(|k| roster.is_machine(k)).collect();
+    let mut keys: Vec<&Key> = roster
+        .machines
+        .keys()
+        .filter(|k| roster.is_machine(k))
+        .collect();
     keys.sort();
     let mut used = std::collections::HashSet::new();
     let mut out = BTreeMap::new();
@@ -228,8 +245,17 @@ mod tests {
         assert!(r.has_port(22) && r.has_service("drover.agent") && !r.has_service("drover"));
         assert!(Rule::parse("a b svc:x").unwrap().ports.is_empty());
         for bad in [
-            "a b", "a b 0", "a b 9-3", "a b 70000", "Tag:x b 1", "a b x", "tag: b 1", "a b svc:",
-            "a b svc:A", "a b svc:x..y", "a b svc:-x",
+            "a b",
+            "a b 0",
+            "a b 9-3",
+            "a b 70000",
+            "Tag:x b 1",
+            "a b x",
+            "tag: b 1",
+            "a b svc:",
+            "a b svc:A",
+            "a b svc:x..y",
+            "a b svc:-x",
         ] {
             assert!(Rule::parse(bad).is_err(), "{bad}");
         }

@@ -341,18 +341,33 @@ impl Node {
     }
 
     pub fn withdraw_service(&self, name: &str) {
-        self.0.services.lock().unwrap_or_else(|e| e.into_inner()).remove(name);
+        self.0
+            .services
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(name);
     }
 
     /// The local port of an offered service.
     pub fn service_port(&self, name: &str) -> Option<u16> {
-        self.0.services.lock().unwrap_or_else(|e| e.into_inner()).get(name).copied()
+        self.0
+            .services
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(name)
+            .copied()
     }
 
     /// The offered services, by name.
     pub fn services(&self) -> Vec<String> {
-        let mut v: Vec<String> =
-            self.0.services.lock().unwrap_or_else(|e| e.into_inner()).keys().cloned().collect();
+        let mut v: Vec<String> = self
+            .0
+            .services
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .keys()
+            .cloned()
+            .collect();
         v.sort();
         v
     }
@@ -379,6 +394,16 @@ impl Node {
         drop(st);
         self.after_change();
         Ok(s)
+    }
+
+    /// Adds statements from the mailbox. Returns the number of new ones.
+    pub fn merge(&self, list: Vec<Statement>) -> Result<usize> {
+        Ok(self.insert(list)?.0.len())
+    }
+
+    /// True if this device has a connection to no member now.
+    pub fn alone(&self) -> bool {
+        self.state().conns.is_empty()
     }
 
     /// Adds statements from a different device. Returns the new ones, and if some were refused.
@@ -1215,7 +1240,12 @@ impl Node {
             return;
         }
         let plan = crate::relays::Plan::of(&self.roster());
-        let old = self.0.relays.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let old = self
+            .0
+            .relays
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
         if old.as_ref() != Some(&plan) {
             plan.apply(&self.0.ep, old.as_ref()).await;
             *self.0.relays.lock().unwrap_or_else(|e| e.into_inner()) = Some(plan);
@@ -1223,7 +1253,12 @@ impl Node {
     }
 
     fn public_relays(&self) -> bool {
-        self.0.relays.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_none_or(|p| p.public)
+        self.0
+            .relays
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .is_none_or(|p| p.public)
     }
 
     /// The number of machines in the mesh, at least 1.

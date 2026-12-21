@@ -250,7 +250,11 @@ pub async fn ls(node: &Node) -> Result<()> {
         for k in part.iter().copied().filter(|k| r.is_machine(k)) {
             let node = node.clone();
             dials.spawn(async move {
-                let path = node.connect(&k).await.ok().map(|c| mush_net::session::is_direct(&c));
+                let path = node
+                    .connect(&k)
+                    .await
+                    .ok()
+                    .map(|c| mush_net::session::is_direct(&c));
                 (k, path)
             });
         }
@@ -545,7 +549,11 @@ fn describe(k: &Kind, r: &Roster) -> String {
 }
 
 /// A removed device knows the meeting key in use, so the mesh changes to the next one.
-pub(crate) async fn next_meeting_key(node: &Node, lost_block: bool, no_questions: bool) -> Result<()> {
+pub(crate) async fn next_meeting_key(
+    node: &Node,
+    lost_block: bool,
+    no_questions: bool,
+) -> Result<()> {
     let number = node.roster().meeting.map_or(0, |m| m.0);
     let next = node
         .meeting_keys()
@@ -704,6 +712,9 @@ pub async fn set(node: &Node, name: &str, value: &str) -> Result<()> {
             policy::Rule::parse(value).map_err(|e| anyhow::anyhow!(e))?;
         }
     }
+    if name == crate::mailbox::SETTING && !value.is_empty() {
+        crate::mailbox::parse(value)?;
+    }
     let mut shown = value.to_string();
     if let Some(label) = name.strip_prefix("relay.") {
         if label == "public" {
@@ -728,7 +739,11 @@ pub async fn set(node: &Node, name: &str, value: &str) -> Result<()> {
         println!("Removed {name}.");
     } else {
         match shown.char_indices().nth(60) {
-            Some((end, _)) => println!("Set {name} to {}... ({} characters).", &shown[..end], shown.len()),
+            Some((end, _)) => println!(
+                "Set {name} to {}... ({} characters).",
+                &shown[..end],
+                shown.len()
+            ),
             None => println!("Set {name} to {shown}."),
         }
     }
@@ -744,14 +759,24 @@ pub async fn names(node: &Node) -> Result<()> {
     let suffix = policy::suffix(&r);
     println!(
         "Name ending: {}",
-        suffix.as_deref().unwrap_or("none. Set it with `mush set names home.internal`")
+        suffix
+            .as_deref()
+            .unwrap_or("none. Set it with `mush set names home.internal`")
     );
     let rules = policy::rules(&r);
     if rules.is_empty() {
         println!("Rules: none. No machine can open a port on a different machine.");
     }
-    for (k, v) in r.settings.iter().filter(|(k, v)| k.starts_with(policy::ALLOW) && !v.is_empty()) {
-        let good = if policy::Rule::parse(v).is_ok() { "" } else { "  (wrong, no effect)" };
+    for (k, v) in r
+        .settings
+        .iter()
+        .filter(|(k, v)| k.starts_with(policy::ALLOW) && !v.is_empty())
+    {
+        let good = if policy::Rule::parse(v).is_ok() {
+            ""
+        } else {
+            "  (wrong, no effect)"
+        };
         println!("{k}: {v}{good}");
     }
     let addresses = policy::local_addresses(&r);
@@ -768,9 +793,22 @@ pub async fn names(node: &Node) -> Result<()> {
         ranges.dedup();
         let ports: Vec<String> = ranges
             .iter()
-            .map(|(a, b)| if a == b { a.to_string() } else { format!("{a}-{b}") })
+            .map(|(a, b)| {
+                if a == b {
+                    a.to_string()
+                } else {
+                    format!("{a}-{b}")
+                }
+            })
             .collect();
-        println!("{name:<30} {ip:<16} {}", if ports.is_empty() { "-".into() } else { ports.join(",") });
+        println!(
+            "{name:<30} {ip:<16} {}",
+            if ports.is_empty() {
+                "-".into()
+            } else {
+                ports.join(",")
+            }
+        );
     }
     Ok(())
 }

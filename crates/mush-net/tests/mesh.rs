@@ -394,11 +394,17 @@ async fn a_service_by_the_policy() {
         }
     });
     assert!(b.offer_service("echo.test", port));
-    assert!(!b.offer_service("echo.test", port + 1), "one program for one name");
+    assert!(
+        !b.offer_service("echo.test", port + 1),
+        "one program for one name"
+    );
     until("b knows a", 20, || b.roster().is_machine(&a.key())).await;
     until("a knows b", 20, || a.roster().is_machine(&b.key())).await;
     // No rule: refused.
-    let e = mush_net::fwd::open_service(&a, &b.key(), "echo.test").await.err().unwrap();
+    let e = mush_net::fwd::open_service(&a, &b.key(), "echo.test")
+        .await
+        .err()
+        .unwrap();
     assert!(e.to_string().contains("policy"), "{e:#}");
     laptop
         .sign(Kind::Setting {
@@ -407,17 +413,110 @@ async fn a_service_by_the_policy() {
         })
         .unwrap();
     laptop.reach(2).await;
-    until("b has the rule", 20, || b.roster().settings.contains_key("allow.echo")).await;
-    let (mut tx, mut rx) = mush_net::fwd::open_service(&a, &b.key(), "echo.test").await.unwrap();
+    until("b has the rule", 20, || {
+        b.roster().settings.contains_key("allow.echo")
+    })
+    .await;
+    let (mut tx, mut rx) = mush_net::fwd::open_service(&a, &b.key(), "echo.test")
+        .await
+        .unwrap();
     tx.write_all(b"ping").await.unwrap();
     let mut back = [0; 4];
     rx.read_exact(&mut back).await.unwrap();
     assert_eq!(&back, b"ping");
     // The rule names one service, and a port rule does not open a service.
-    let e = mush_net::fwd::open_service(&a, &b.key(), "other.test").await.err().unwrap();
+    let e = mush_net::fwd::open_service(&a, &b.key(), "other.test")
+        .await
+        .err()
+        .unwrap();
     assert!(e.to_string().contains("policy"), "{e:#}");
     // After the program stops its offer, nothing answers.
     b.withdraw_service("echo.test");
-    let e = mush_net::fwd::open_service(&a, &b.key(), "echo.test").await.err().unwrap();
+    let e = mush_net::fwd::open_service(&a, &b.key(), "echo.test")
+        .await
+        .err()
+        .unwrap();
     assert!(e.to_string().contains("no program"), "{e:#}");
+}
+
+#[derive(Default)]
+struct MemoryBucket(std::sync::Mutex<std::collections::BTreeMap<String, Vec<u8>>>);
+
+impl mush_net::mailbox::Bucket for MemoryBucket {
+    async fn list(&self, prefix: &str) -> anyhow::Result<Vec<String>> {
+        let m = self.0.lock().unwrap();
+        Ok(m.keys()
+            .filter(|k| k.starts_with(prefix))
+            .cloned()
+            .collect())
+    }
+    async fn get(&self, name: &str) -> anyhow::Result<Vec<u8>> {
+        self.0
+            .lock()
+            .unwrap()
+            .get(name)
+            .cloned()
+            .ok_or(anyhow::anyhow!("no object"))
+    }
+    async fn put(&self, name: &str, body: Vec<u8>) -> anyhow::Result<()> {
+        self.0.lock().unwrap().insert(name.to_string(), body);
+        Ok(())
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_machines_that_are_never_online_together() {
+    use mush_net::mailbox::round;
+    let w = World::new("mailbox");
+    let bucket = MemoryBucket::default();
+    let laptop = w.open("laptop").await;
+    let tl = laptop.start_accept();
+    let token = invite(&laptop, 2, vec![laptop.key()]);
+    w.join(&token, "a").await.unwrap();
+    w.join(&token, "b").await.unwrap();
+    // b is off. a gets a new setting from the laptop and writes to the mailbox.
+    let (a, ta) = w.start("a").await;
+    assert!(a.meeting_key().is_some(), "a machine has the meeting key");
+    laptop
+        .sign(Kind::Setting {
+            name: "note".into(),
+            value: "from the laptop".into(),
+        })
+        .unwrap();
+    assert!(laptop.reach(1).await >= 1);
+    until("a has the setting", 20, || {
+        a.roster().settings.contains_key("note")
+    })
+    .await;
+    drop(tl);
+    laptop.close().await;
+    let r = round(&a, &bucket, false).await.unwrap();
+    assert!(r.written > 0 && r.read == 0, "{r:?}");
+    // A second round writes nothing new.
+    assert_eq!(round(&a, &bucket, false).await.unwrap().written, 0);
+    drop(ta);
+    a.close().await;
+    // The provider sees no statement and no key.
+    let all = bucket.0.lock().unwrap().clone();
+    for (name, body) in &all {
+        assert!(name.starts_with(&mush_net::mailbox::prefix(&a.roster().mesh)));
+        assert!(
+            !body
+                .windows(b"from the laptop".len())
+                .any(|x| x == b"from the laptop")
+        );
+    }
+    // Later b starts alone and reads the mailbox.
+    let b = w.open("b").await;
+    assert!(!b.roster().settings.contains_key("note"));
+    let r = round(&b, &bucket, true).await.unwrap();
+    assert!(r.new > 0, "{r:?}");
+    assert_eq!(
+        b.roster().settings.get("note").map(String::as_str),
+        Some("from the laptop")
+    );
+    // A broken object does no harm.
+    let name = all.keys().next().unwrap().replace("-", "-0");
+    bucket.0.lock().unwrap().insert(name, vec![1, 2, 3]);
+    assert_eq!(round(&b, &bucket, true).await.unwrap().new, 0);
 }

@@ -111,7 +111,10 @@ pub fn compare(a: &str, b: &str) -> Ordering {
 }
 
 /// The newest approved release that is newer than `current`.
-pub fn newest<'a>(releases: &'a [(String, [u8; 32])], current: &str) -> Option<&'a (String, [u8; 32])> {
+pub fn newest<'a>(
+    releases: &'a [(String, [u8; 32])],
+    current: &str,
+) -> Option<&'a (String, [u8; 32])> {
     releases
         .iter()
         .filter(|(v, _)| compare(v, current) == Ordering::Greater)
@@ -150,8 +153,14 @@ mod tests {
             Err(ReleaseError::Signature)
         );
         bytes[2] ^= 1;
-        assert_eq!(Manifest::open(&bytes, &s.public()), Err(ReleaseError::Signature));
-        assert_eq!(Manifest::open(&[1, 2], &s.public()), Err(ReleaseError::Format));
+        assert_eq!(
+            Manifest::open(&bytes, &s.public()),
+            Err(ReleaseError::Signature)
+        );
+        assert_eq!(
+            Manifest::open(&[1, 2], &s.public()),
+            Err(ReleaseError::Format)
+        );
     }
 
     #[test]

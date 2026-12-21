@@ -31,7 +31,9 @@ impl Plan {
     pub fn from_settings(settings: &BTreeMap<String, String>) -> Plan {
         let mut own = Vec::new();
         for (name, value) in settings.range("relay.".to_string()..) {
-            let Some(label) = name.strip_prefix("relay.") else { break };
+            let Some(label) = name.strip_prefix("relay.") else {
+                break;
+            };
             if label == "public" || value.trim().is_empty() {
                 continue;
             }
@@ -46,7 +48,11 @@ impl Plan {
 
     /// The URLs of the public relays that the plan uses.
     pub fn public_urls(&self) -> Vec<RelayUrl> {
-        if self.public { RelayMode::Default.relay_map().urls() } else { Vec::new() }
+        if self.public {
+            RelayMode::Default.relay_map().urls()
+        } else {
+            Vec::new()
+        }
     }
 
     fn own_urls(&self) -> BTreeSet<RelayUrl> {

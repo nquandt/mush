@@ -242,13 +242,23 @@ impl Gate for Helper {
         if let Err(e) = self.update() {
             tracing::warn!("the helper uses its last roster: {e:#}");
         }
-        order(&self.store.lock().unwrap_or_else(|e| e.into_inner()), &self.config.machine, o, op)
+        order(
+            &self.store.lock().unwrap_or_else(|e| e.into_inner()),
+            &self.config.machine,
+            o,
+            op,
+        )
     }
     fn passkey_caps(&self, id: &[u8]) -> Result<Caps> {
         if let Err(e) = self.update() {
             tracing::warn!("the helper uses its last roster: {e:#}");
         }
-        Ok(self.store.lock().unwrap_or_else(|e| e.into_inner()).roster().passkey_caps(id))
+        Ok(self
+            .store
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .roster()
+            .passkey_caps(id))
     }
     fn worker(&self) -> Vec<String> {
         worker_command()

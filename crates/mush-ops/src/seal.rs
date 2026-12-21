@@ -233,7 +233,10 @@ pub async fn ask_order(
             .context("the machine does not answer")??,
     )?;
     if hello.version != VERSION {
-        bail!("the machine uses a different session version ({})", hello.version);
+        bail!(
+            "the machine uses a different session version ({})",
+            hello.version
+        );
     }
     let secret = StaticSecret::from(mush_core::keys::random::<32>());
     let key = PublicKey::from(&secret).to_bytes();
@@ -243,7 +246,10 @@ pub async fn ask_order(
         bail!("the command is too long");
     }
     let mut frame = BROWSER.to_vec();
-    frame.extend(postcard::to_stdvec(&AskOrder { key, sealed: up.seal(&plain)? })?);
+    frame.extend(postcard::to_stdvec(&AskOrder {
+        key,
+        sealed: up.seal(&plain)?,
+    })?);
     write_frame(&mut to, &frame).await?;
     Ok((Sender { to, cipher: up }, Receiver { from, cipher: down }))
 }

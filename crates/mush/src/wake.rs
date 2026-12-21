@@ -11,14 +11,20 @@ pub fn cards() -> Vec<Lan> {
         if !i.is_up() || i.is_loopback() {
             continue;
         }
-        let Some(mac) = i.mac_addr.map(|m| m.octets()) else { continue };
+        let Some(mac) = i.mac_addr.map(|m| m.octets()) else {
+            continue;
+        };
         if mac == [0; 6] || mac == [0xff; 6] {
             continue;
         }
         for net in &i.ipv4 {
             let ip = net.addr();
             if ip.is_private() && net.prefix_len() >= 8 {
-                out.push(Lan { mac, ip: ip.octets(), prefix: net.prefix_len() });
+                out.push(Lan {
+                    mac,
+                    ip: ip.octets(),
+                    prefix: net.prefix_len(),
+                });
             }
         }
     }
@@ -65,7 +71,10 @@ pub fn check_target(name: &str, cards: &[Lan]) -> Result<()> {
 }
 
 pub fn mac_text(mac: &[u8; 6]) -> String {
-    mac.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(":")
+    mac.iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<Vec<_>>()
+        .join(":")
 }
 
 pub fn none_near(name: &str) -> anyhow::Error {
@@ -79,7 +88,11 @@ mod tests {
     use super::*;
 
     fn lan(ip: [u8; 4], prefix: u8) -> Lan {
-        Lan { mac: [2, 0, 0, 0, 0, ip[3]], ip, prefix }
+        Lan {
+            mac: [2, 0, 0, 0, 0, ip[3]],
+            ip,
+            prefix,
+        }
     }
 
     #[test]

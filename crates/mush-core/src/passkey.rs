@@ -59,9 +59,15 @@ pub struct Order {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Proof {
     /// The session key signed the order. 64 bytes of Ed25519.
-    Session { grant: SignedGrant, signature: Vec<u8> },
+    Session {
+        grant: SignedGrant,
+        signature: Vec<u8>,
+    },
     /// The passkey signed the order. Necessary for `root`.
-    Passkey { passkey: Vec<u8>, assertion: Assertion },
+    Passkey {
+        passkey: Vec<u8>,
+        assertion: Assertion,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -97,7 +103,13 @@ impl Grant {
     /// know the challenge before the owner selects a passkey. Only the passkey in `passkey` can
     /// make a signature that the check accepts.
     pub fn challenge(&self) -> [u8; 32] {
-        let parts = (self.mesh, self.session, self.caps, self.made, self.not_after);
+        let parts = (
+            self.mesh,
+            self.session,
+            self.caps,
+            self.made,
+            self.not_after,
+        );
         hash(
             "mush passkey grant 1",
             &postcard::to_stdvec(&parts).expect("plain data always encodes"),
@@ -124,7 +136,9 @@ impl Request {
     }
 
     pub fn from_text(text: &str) -> Option<Request> {
-        let bytes = URL_SAFE_NO_PAD.decode(text.trim().strip_prefix(REQUEST)?).ok()?;
+        let bytes = URL_SAFE_NO_PAD
+            .decode(text.trim().strip_prefix(REQUEST)?)
+            .ok()?;
         let r: Request = postcard::from_bytes(&bytes).ok()?;
         VerifyingKey::from_sec1_bytes(&r.public).ok()?;
         (!r.id.is_empty() && r.id.len() <= 255 && crate::statement::good_name(&r.name)).then_some(r)
@@ -216,7 +230,10 @@ impl SignedOrder {
             }
             Proof::Session { grant, signature } => {
                 let caps = grant.check(r, now)?;
-                let sig: &[u8; 64] = signature.as_slice().try_into().map_err(|_| Refusal::Signature)?;
+                let sig: &[u8; 64] = signature
+                    .as_slice()
+                    .try_into()
+                    .map_err(|_| Refusal::Signature)?;
                 if !grant.grant.session.verify(&o.bytes(), sig) {
                     return Err(Refusal::Signature);
                 }
@@ -251,5 +268,9 @@ impl SignedGrant {
 
 /// The rights that the order must have, so that the check above gives a clear refusal.
 pub fn need(have: Caps, need: Caps) -> Result<(), Refusal> {
-    if have.has(need) { Ok(()) } else { Err(Refusal::Rights) }
+    if have.has(need) {
+        Ok(())
+    } else {
+        Err(Refusal::Rights)
+    }
 }

@@ -22,12 +22,18 @@ pub fn plan(r: &Roster, me: &Key) -> BTreeMap<SocketAddrV4, (Key, u16)> {
     let addresses = policy::local_addresses(r);
     let mut out = BTreeMap::new();
     for (key, ranges) in policy::reachable(r, me) {
-        let Some(ip) = addresses.get(&key) else { continue };
+        let Some(ip) = addresses.get(&key) else {
+            continue;
+        };
         let mut ports: Vec<u16> = ranges.iter().flat_map(|(a, b)| *a..=*b).collect();
         ports.sort_unstable();
         ports.dedup();
         if ports.len() > MAX_PORTS {
-            debug!("{}: {} ports is too many to listen on", key.short(), ports.len());
+            debug!(
+                "{}: {} ports is too many to listen on",
+                key.short(),
+                ports.len()
+            );
             continue;
         }
         for port in ports {

@@ -54,7 +54,14 @@ pub(crate) async fn send_ticket(
 ) -> Result<()> {
     let (mut tx, _) = conn.open_bi().await?;
     let signature = me.sign(&text(mesh, machine, temporary)).to_vec();
-    wire::send(&mut tx, &Ticket { who: me.public(), signature }).await?;
+    wire::send(
+        &mut tx,
+        &Ticket {
+            who: me.public(),
+            signature,
+        },
+    )
+    .await?;
     tx.finish()?;
     Ok(())
 }

@@ -116,13 +116,16 @@ pub struct Lan {
 
 impl Lan {
     fn mask(&self) -> u32 {
-        u32::MAX.checked_shl(32 - u32::from(self.prefix.min(32))).unwrap_or(0)
+        u32::MAX
+            .checked_shl(32 - u32::from(self.prefix.min(32)))
+            .unwrap_or(0)
     }
 
     /// The two cards are on the same network.
     pub fn same_net(&self, other: &Lan) -> bool {
         let m = self.mask();
-        self.prefix == other.prefix && u32::from_be_bytes(self.ip) & m == u32::from_be_bytes(other.ip) & m
+        self.prefix == other.prefix
+            && u32::from_be_bytes(self.ip) & m == u32::from_be_bytes(other.ip) & m
     }
 
     pub fn broadcast(&self) -> [u8; 4] {
@@ -238,11 +241,21 @@ mod tests {
         let body = &bytes[..bytes.len() - 64];
         let old: Old = postcard::from_bytes(body).unwrap();
         assert_eq!((old.number, old.version.as_str()), (5, "0.2.0"));
-        assert!(secret.public().verify(&[SIGN, body].concat(), bytes[bytes.len() - 64..].try_into().unwrap()));
+        assert!(secret.public().verify(
+            &[SIGN, body].concat(),
+            bytes[bytes.len() - 64..].try_into().unwrap()
+        ));
         // Networks with no TLS key.
         p.tls = vec![];
-        p.lan = vec![Lan { mac: [1, 2, 3, 4, 5, 6], ip: [192, 168, 1, 20], prefix: 24 }];
-        assert_eq!(Presence::parse(&p.sign(&secret).unwrap(), mesh), Some(p.clone()));
+        p.lan = vec![Lan {
+            mac: [1, 2, 3, 4, 5, 6],
+            ip: [192, 168, 1, 20],
+            prefix: 24,
+        }];
+        assert_eq!(
+            Presence::parse(&p.sign(&secret).unwrap(), mesh),
+            Some(p.clone())
+        );
         // A changed key makes the signature wrong.
         let mut bad = bytes.clone();
         bad[body.len() - 1] ^= 1;

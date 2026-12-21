@@ -37,7 +37,10 @@ pub fn path(dir: &Path, key: &Key) -> String {
         let _ = key;
         if installed {
             let helper = crate::install::layout().socket;
-            return Path::new(&helper).with_file_name("svc.sock").display().to_string();
+            return Path::new(&helper)
+                .with_file_name("svc.sock")
+                .display()
+                .to_string();
         }
         dir.join("svc.sock").display().to_string()
     }
@@ -168,7 +171,11 @@ async fn offer(node: &Node, req: Request, mut r: BufReader<Reader>, mut w: Write
         return send(&mut w, &fail("an offer needs service and port")).await;
     };
     if !policy::good_service(&name) {
-        return send(&mut w, &fail(format!("{name:?} is not a name such as drover.agent"))).await;
+        return send(
+            &mut w,
+            &fail(format!("{name:?} is not a name such as drover.agent")),
+        )
+        .await;
     }
     if port == 0 || !node.offer_service(&name, port) {
         return send(&mut w, &fail(format!("a different program offers {name}"))).await;
@@ -252,9 +259,9 @@ async fn connect(p: &Place) -> Result<(Reader, Writer)> {
     } else {
         path(&dir, &read_key(&dir)?)
     };
-    let s = ipc::connect(&path)
-        .await
-        .with_context(|| format!("mushd does not answer on {path}. Does it run, and do you have the rights?"))?;
+    let s = ipc::connect(&path).await.with_context(|| {
+        format!("mushd does not answer on {path}. Does it run, and do you have the rights?")
+    })?;
     let (r, w) = tokio::io::split(s);
     Ok((Box::new(r), Box::new(w)))
 }
@@ -287,7 +294,11 @@ pub async fn cmd_offer(p: &Place, name: &str, port: u16) -> Result<()> {
 
 /// `mush service open <machine> <name>`: connects the stream to stdin and stdout.
 pub async fn cmd_open(p: &Place, machine: &str, name: &str) -> Result<()> {
-    let (mut r, mut w) = ask(p, json!({"op": "open", "machine": machine, "service": name})).await?;
+    let (mut r, mut w) = ask(
+        p,
+        json!({"op": "open", "machine": machine, "service": name}),
+    )
+    .await?;
     let up = async {
         tokio::io::copy(&mut tokio::io::stdin(), &mut w).await?;
         w.shutdown().await?;

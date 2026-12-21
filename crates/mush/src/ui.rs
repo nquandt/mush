@@ -2,7 +2,11 @@
 //!
 //! The server listens only on 127.0.0.1. Each start makes a new random token, and the server
 //! checks `Host` and `Origin`, so other web pages and other accounts cannot use it.
-use crate::{Place, browser::{self, Browser}, owner, update};
+use crate::{
+    Place,
+    browser::{self, Browser},
+    owner, update,
+};
 use anyhow::{Context, Result, anyhow, bail};
 use axum::{
     Json, Router,
@@ -33,9 +37,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use tokio::{
-    io::AsyncWriteExt, net::TcpListener, sync::Semaphore, task::JoinSet, time::timeout,
-};
+use tokio::{io::AsyncWriteExt, net::TcpListener, sync::Semaphore, task::JoinSet, time::timeout};
 
 /// The pages, from `web/dist`. `build.rs` makes an empty page if the folder is missing.
 static PAGES: Files = include_dir!("$CARGO_MANIFEST_DIR/../../web/dist");
@@ -80,7 +82,10 @@ impl IntoResponse for Fail {
 impl From<anyhow::Error> for Fail {
     fn from(e: anyhow::Error) -> Fail {
         if let Some(m) = e.downcast_ref::<browser::Missing>() {
-            return Fail(StatusCode::PRECONDITION_REQUIRED, Value::from(m.0.clone()).to_string());
+            return Fail(
+                StatusCode::PRECONDITION_REQUIRED,
+                Value::from(m.0.clone()).to_string(),
+            );
         }
         Fail(StatusCode::BAD_GATEWAY, format!("{e:#}"))
     }
@@ -93,7 +98,8 @@ fn bad(text: impl Into<String>) -> Fail {
 }
 
 fn key(text: &str) -> Answer<Key> {
-    text.parse().map_err(|_| bad(format!("\"{text}\" is not a key")))
+    text.parse()
+        .map_err(|_| bad(format!("\"{text}\" is not a key")))
 }
 
 /// The portal behind a Cloudflare Tunnel with Access. See `mush ui --help`.
@@ -110,7 +116,10 @@ pub async fn run(p: &Place, port: Option<u16>, open: bool, remote: Option<Remote
             if r.host.is_empty() || r.host.contains(['/', ':', ' ']) {
                 bail!("--host is a name such as mush.example.com");
             }
-            Ok((r.host.to_lowercase(), crate::access::Access::new(r.team, r.aud, r.emails)?))
+            Ok((
+                r.host.to_lowercase(),
+                crate::access::Access::new(r.team, r.aud, r.emails)?,
+            ))
         })
         .transpose()?;
     let node = p.node().await?;
@@ -141,7 +150,9 @@ pub async fn run(p: &Place, port: Option<u16>, open: bool, remote: Option<Remote
     });
     if let Some((host, _)) = &app.remote {
         println!("The portal listens on http://127.0.0.1:{port} for https://{host}.");
-        println!("Send the tunnel to this address. Only requests with a good Access login get an answer.");
+        println!(
+            "Send the tunnel to this address. Only requests with a good Access login get an answer."
+        );
     } else {
         let url = format!("http://127.0.0.1:{port}/#token={token}");
         println!("The portal is at {url}");
@@ -195,7 +206,10 @@ fn router(app: Shared) -> Router {
         .route("/exec", post(exec))
         .route("/files/list", get(list))
         .route("/files/read", get(read))
-        .route("/files/write", put(write).layer(DefaultBodyLimit::disable()))
+        .route(
+            "/files/write",
+            put(write).layer(DefaultBodyLimit::disable()),
+        )
         .route("/files/mkdir", post(mkdir))
         .route("/files/remove", post(remove_file))
         .route("/files/rename", post(rename_file))
@@ -211,7 +225,11 @@ fn router(app: Shared) -> Router {
         .route("/request", post(b_request))
         .route("/grant/start", post(b_grant_start))
         .route("/grant/finish", post(b_grant_finish));
-    let api = if app.browser { api.nest("/b", signin) } else { api };
+    let api = if app.browser {
+        api.nest("/b", signin)
+    } else {
+        api
+    };
     Router::new()
         .nest("/api", api)
         .fallback(page)
@@ -242,24 +260,28 @@ async fn check_origin(State(app): State<Shared>, req: Request, next: Next) -> Re
         }
         let mut r = next.run(req).await;
         let h = r.headers_mut();
-        h.insert("x-content-type-options", HeaderValue::from_static("nosniff"));
+        h.insert(
+            "x-content-type-options",
+            HeaderValue::from_static("nosniff"),
+        );
         h.insert("x-frame-options", HeaderValue::from_static("DENY"));
         h.insert("referrer-policy", HeaderValue::from_static("no-referrer"));
         return r;
     }
     let good = |v: Option<&HeaderValue>, prefix: &str| {
-        v.and_then(|v| v.to_str().ok()).is_none_or(|v| match &app.remote {
-            Some((host, _)) => {
-                let scheme = if prefix.is_empty() { "" } else { "https://" };
-                v.eq_ignore_ascii_case(&format!("{scheme}{host}"))
-            }
-            None => [
-                format!("{prefix}127.0.0.1:{}", app.port),
-                format!("{prefix}localhost:{}", app.port),
-            ]
-            .iter()
-            .any(|g| g == v),
-        })
+        v.and_then(|v| v.to_str().ok())
+            .is_none_or(|v| match &app.remote {
+                Some((host, _)) => {
+                    let scheme = if prefix.is_empty() { "" } else { "https://" };
+                    v.eq_ignore_ascii_case(&format!("{scheme}{host}"))
+                }
+                None => [
+                    format!("{prefix}127.0.0.1:{}", app.port),
+                    format!("{prefix}localhost:{}", app.port),
+                ]
+                .iter()
+                .any(|g| g == v),
+            })
     };
     let h = req.headers();
     // A request without `Host` is not from a browser. HTTP/1.1 always has it.
@@ -271,7 +293,10 @@ async fn check_origin(State(app): State<Shared>, req: Request, next: Next) -> Re
     }
     let mut r = next.run(req).await;
     let h = r.headers_mut();
-    h.insert("x-content-type-options", HeaderValue::from_static("nosniff"));
+    h.insert(
+        "x-content-type-options",
+        HeaderValue::from_static("nosniff"),
+    );
     h.insert("x-frame-options", HeaderValue::from_static("DENY"));
     h.insert("referrer-policy", HeaderValue::from_static("no-referrer"));
     r
@@ -292,11 +317,18 @@ async fn need_login(State(app): State<Shared>, req: Request, next: Next) -> Resp
                 .iter()
                 .filter_map(|v| v.to_str().ok())
                 .flat_map(|v| v.split(';'))
-                .find_map(|c| c.trim().strip_prefix("CF_Authorization=").map(str::to_owned))
+                .find_map(|c| {
+                    c.trim()
+                        .strip_prefix("CF_Authorization=")
+                        .map(str::to_owned)
+                })
         });
     let Some(token) = token else {
-        return Fail(StatusCode::UNAUTHORIZED, "sign in through Cloudflare Access".into())
-            .into_response();
+        return Fail(
+            StatusCode::UNAUTHORIZED,
+            "sign in through Cloudflare Access".into(),
+        )
+        .into_response();
     };
     match access.check(&token, now_ms() / 1000).await {
         Ok(who) => {
@@ -312,7 +344,11 @@ async fn need_token(State(app): State<Shared>, req: Request, next: Next) -> Resp
         let path = req.uri().path();
         // The sign-in has no grant yet. A terminal sends its grant in the first message,
         // because a browser cannot set headers on a WebSocket.
-        if path.starts_with("/api/b/") || path.starts_with("/b/") || path == "/term" || path == "/api/term" {
+        if path.starts_with("/api/b/")
+            || path.starts_with("/b/")
+            || path == "/term"
+            || path == "/api/term"
+        {
             return next.run(req).await;
         }
         let h = req.headers();
@@ -335,14 +371,17 @@ async fn need_token(State(app): State<Shared>, req: Request, next: Next) -> Resp
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "));
-    let from_query = req.uri().query().and_then(|q| {
-        q.split('&')
-            .find_map(|pair| pair.strip_prefix("token="))
-    });
+    let from_query = req
+        .uri()
+        .query()
+        .and_then(|q| q.split('&').find_map(|pair| pair.strip_prefix("token=")));
     let given = from_header.or(from_query).unwrap_or("");
     if !same(given.as_bytes(), app.token.as_bytes()) {
-        return Fail(StatusCode::UNAUTHORIZED, "open the portal again with `mush ui`".into())
-            .into_response();
+        return Fail(
+            StatusCode::UNAUTHORIZED,
+            "open the portal again with `mush ui`".into(),
+        )
+        .into_response();
     }
     next.run(req).await
 }
@@ -390,7 +429,10 @@ async fn page(State(app): State<Shared>, req: Request) -> Response {
                 .headers()
                 .get(header::HOST)
                 .and_then(|v| v.to_str().ok())
-                .filter(|h| h.chars().all(|c| c.is_ascii_alphanumeric() || ".-:[]".contains(c)))
+                .filter(|h| {
+                    h.chars()
+                        .all(|c| c.is_ascii_alphanumeric() || ".-:[]".contains(c))
+                })
                 .unwrap_or("localhost");
             format!("wss://{host} ws://{host}")
         }
@@ -414,7 +456,9 @@ fn rp_of(h: &axum::http::HeaderMap) -> Answer<String> {
         .and_then(|v| v.to_str().ok())
         .ok_or_else(|| bad("no host"))?;
     let rp = match host.rsplit_once(':') {
-        Some((name, port)) if !name.ends_with(']') && port.chars().all(|c| c.is_ascii_digit()) => name,
+        Some((name, port)) if !name.ends_with(']') && port.chars().all(|c| c.is_ascii_digit()) => {
+            name
+        }
         _ => host,
     };
     Ok(rp.to_ascii_lowercase())
@@ -433,7 +477,8 @@ async fn b_request(
         .get(header::ORIGIN)
         .and_then(|v| v.to_str().ok())
         .ok_or_else(|| bad("no origin"))?;
-    let v = browser::request(&app.node, &rp_of(&headers)?, origin, &b).map_err(|e| bad(format!("{e:#}")))?;
+    let v = browser::request(&app.node, &rp_of(&headers)?, origin, &b)
+        .map_err(|e| bad(format!("{e:#}")))?;
     Ok(Json(v))
 }
 
@@ -442,8 +487,13 @@ struct GrantStart {
     session: String,
 }
 
-async fn b_grant_start(State(app): State<Shared>, Json(b): Json<GrantStart>) -> Answer<Json<Value>> {
-    Ok(Json(browser::grant_start(&app.node, &b.session).map_err(|e| bad(format!("{e:#}")))?))
+async fn b_grant_start(
+    State(app): State<Shared>,
+    Json(b): Json<GrantStart>,
+) -> Answer<Json<Value>> {
+    Ok(Json(
+        browser::grant_start(&app.node, &b.session).map_err(|e| bad(format!("{e:#}")))?,
+    ))
 }
 
 async fn b_grant_finish(
@@ -480,7 +530,10 @@ pub async fn serve_daemon(node: Node) {
         tracing::info!("the portal has no temporary folder: {e}");
         return;
     }
-    let port = listener.local_addr().map(|a| a.port()).unwrap_or(DEFAULT_PORT);
+    let port = listener
+        .local_addr()
+        .map(|a| a.port())
+        .unwrap_or(DEFAULT_PORT);
     let app = Arc::new(App {
         ep: node.endpoint().clone(),
         node,
@@ -703,7 +756,10 @@ async fn rename(State(app): State<Shared>, Json(b): Json<Rename>) -> Answer<Json
         .iter()
         .any(|(o, m)| *o != k && m.name == b.name && m.state != MachineState::Removed)
     {
-        return Err(bad(format!("a different machine has the name \"{}\"", b.name)));
+        return Err(bad(format!(
+            "a different machine has the name \"{}\"",
+            b.name
+        )));
     }
     sign(
         &app,
@@ -727,7 +783,9 @@ async fn tags(State(app): State<Shared>, Json(b): Json<Tags>) -> Answer<Json<Val
     need(&app, Caps::MANAGE)?;
     let k = key(&b.key)?;
     if let Some(t) = b.tags.iter().find(|t| !mush_core::statement::good_name(t)) {
-        return Err(bad(format!("\"{t}\" is not a good tag: use letters, digits and -")));
+        return Err(bad(format!(
+            "\"{t}\" is not a good tag: use letters, digits and -"
+        )));
     }
     sign(
         &app,
@@ -914,7 +972,10 @@ async fn open(app: &App, k: Key, op: &Op) -> Result<Open> {
             Ok(Err(e)) => return Err(e),
             Err(_) => bail!("the machine does not start the session"),
         };
-        return Ok(Open { _link: link, session });
+        return Ok(Open {
+            _link: link,
+            session,
+        });
     }
     let mut last = anyhow!("no answer");
     for attempt in 0..2 {
@@ -925,7 +986,15 @@ async fn open(app: &App, k: Key, op: &Op) -> Result<Open> {
         };
         let start = async {
             let (rx, tx) = link.stream().await?;
-            Session::open(Box::new(rx), Box::new(tx), d.secret(), d.roster().mesh, &k, op).await
+            Session::open(
+                Box::new(rx),
+                Box::new(tx),
+                d.secret(),
+                d.roster().mesh,
+                &k,
+                op,
+            )
+            .await
         };
         match timeout(Duration::from_secs(30), start).await {
             Ok(Ok(session)) => {
@@ -987,7 +1056,13 @@ async fn exec(State(app): State<Shared>, Json(b): Json<ExecBody>) -> Answer<Json
                 window: None,
                 term: None,
             };
-            (k, Op { who: who.clone(), what })
+            (
+                k,
+                Op {
+                    who: who.clone(),
+                    what,
+                },
+            )
         })
         .collect();
     // A browser signs all the orders first, so that no machine runs the command two times.
@@ -1079,7 +1154,8 @@ async fn list(State(app): State<Shared>, Query(q): Query<PathQuery>) -> Answer<J
     };
     let mut entries = w.list(&full).await?;
     entries.sort_by(|a, b| {
-        (a.kind != Type::Folder, a.name.to_lowercase()).cmp(&(b.kind != Type::Folder, b.name.to_lowercase()))
+        (a.kind != Type::Folder, a.name.to_lowercase())
+            .cmp(&(b.kind != Type::Folder, b.name.to_lowercase()))
     });
     let entries: Vec<Value> = entries
         .iter()
@@ -1148,7 +1224,13 @@ async fn read(State(app): State<Shared>, Query(q): Query<PathQuery>) -> Answer<R
     );
     let ascii: String = name
         .chars()
-        .map(|c| if c.is_ascii_graphic() && c != '"' { c } else { '_' })
+        .map(|c| {
+            if c.is_ascii_graphic() && c != '"' {
+                c
+            } else {
+                '_'
+            }
+        })
         .collect();
     if let Ok(v) = HeaderValue::from_str(&format!("attachment; filename=\"{ascii}\"")) {
         h.insert(header::CONTENT_DISPOSITION, v);
@@ -1180,7 +1262,9 @@ async fn write(
     let mut pieces = body.into_data_stream();
     while let Some(piece) = pieces.next().await {
         let piece = piece.map_err(|e| bad(format!("the upload stopped: {e}")))?;
-        f.write_all(&piece).await.context("cannot save the upload")?;
+        f.write_all(&piece)
+            .await
+            .context("cannot save the upload")?;
     }
     f.flush().await.context("cannot save the upload")?;
     drop(f);
@@ -1272,7 +1356,10 @@ impl TermQuery {
             root: self.root,
             user: self.user.clone(),
         };
-        let window = (self.cols.unwrap_or(80).max(10), self.rows.unwrap_or(24).max(4));
+        let window = (
+            self.cols.unwrap_or(80).max(10),
+            self.rows.unwrap_or(24).max(4),
+        );
         Op {
             who: who.who(),
             what: What::Run {
@@ -1323,7 +1410,8 @@ async fn term(
                 let _ = socket.send(end("the page did not sign in".into())).await;
                 return;
             };
-            let b = match Browser::from_headers(&app.node, Some(&first.grant), Some(&first.orders)) {
+            let b = match Browser::from_headers(&app.node, Some(&first.grant), Some(&first.orders))
+            {
                 Ok(b) => Arc::new(b),
                 Err(e) => {
                     let _ = socket.send(end(format!("{e:#}"))).await;

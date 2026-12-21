@@ -4,6 +4,7 @@
 pub mod device;
 pub mod dir;
 pub mod fwd;
+pub mod mailbox;
 pub mod meeting;
 pub mod node;
 pub mod recover;
@@ -12,9 +13,9 @@ pub mod session;
 pub mod wire;
 
 pub use dir::Dir;
+pub use iroh::Endpoint;
 pub use meeting::Meeting;
 pub use node::{Net, Node};
-pub use iroh::Endpoint;
 pub use session::{Dialer, Handler};
 pub use wire::{InviteToken, Presence};
 

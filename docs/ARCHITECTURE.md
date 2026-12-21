@@ -872,7 +872,7 @@ Open in step 5: the NRPT rule on a Windows machine with the real helper (the Dro
 - Live: lin1 (Linux socket, mode 0660) offered `echo.test`. win1 (named pipe) read the roster, and `mush service open lin1 echo.test` got the answer of lin1 in 0.08 s. An unknown service got the policy error, and an unknown machine got its error.
 - A fault that the test found and that is now repaired: a named pipe cannot close one direction, so the stream did not end. Now `mushd` closes the connection when the other side ends.
 
-Open in step 6: the mailbox, and wake with a real sleeping machine.
+The optional mailbox is done ([mailbox.md](mailbox.md)): encrypted statements in an S3 bucket, tested with a local RustFS. Open in step 6: wake with a real sleeping machine.
 
 **Step 7 works on one computer (2026-12-20).** Each mushd serves the portal, and a browser signs in with a passkey. Tests on win1 (Windows) and lin1 (WSL), with a test authenticator in Chrome that makes real P-256 WebAuthn signatures:
 

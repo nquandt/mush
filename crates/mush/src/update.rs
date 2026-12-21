@@ -100,7 +100,11 @@ async fn download(url: &str, max: u64) -> Result<Vec<u8>> {
 }
 
 /// Gets and checks the manifest of `version`. `hash` is the approved hash, if there is one.
-async fn manifest(url: &str, version: &str, hash: Option<&[u8; 32]>) -> Result<(Manifest, Vec<u8>)> {
+async fn manifest(
+    url: &str,
+    version: &str,
+    hash: Option<&[u8; 32]>,
+) -> Result<(Manifest, Vec<u8>)> {
     let bytes = download(&file_url(url, Some(version), "manifest"), 1024 * 1024).await?;
     if let Some(h) = hash
         && manifest_hash(&bytes) != *h
@@ -222,7 +226,11 @@ async fn try_update(node: &Node, files: &DaemonFiles, socket: &str) -> Result<()
         .with_context(|| format!("release {version} has no file for {}", target()))?
         .clone();
     let name = format!("mush-{}{}", target(), std::env::consts::EXE_SUFFIX);
-    let bytes = download(&file_url(&url, Some(&version), &name), MAX_FILE.min(file.size)).await?;
+    let bytes = download(
+        &file_url(&url, Some(&version), &name),
+        MAX_FILE.min(file.size),
+    )
+    .await?;
     if bytes.len() as u64 != file.size || file_hash(&bytes) != file.hash {
         bail!("the file of {version} does not agree with the manifest");
     }
@@ -295,14 +303,13 @@ fn old(bin: &Path) -> PathBuf {
 }
 
 /// Checks the new file and changes the program. `approved` comes from the roster of the helper.
-pub fn install(
-    files: &HelperFiles,
-    approved: &[(String, [u8; 32])],
-    ask: &[u8],
-) -> Result<()> {
+pub fn install(files: &HelperFiles, approved: &[(String, [u8; 32])], ask: &[u8]) -> Result<()> {
     let ask: Install = postcard::from_bytes(ask)?;
     let hash = manifest_hash(&ask.manifest);
-    if !approved.iter().any(|(v, h)| *v == ask.version && *h == hash) {
+    if !approved
+        .iter()
+        .any(|(v, h)| *v == ask.version && *h == hash)
+    {
         bail!("the owner did not approve this release");
     }
     let m = Manifest::open(&ask.manifest, &PROJECT_KEY)?;
@@ -341,10 +348,7 @@ pub fn install(
         fs::rename(&old, &bin)?;
         return Err(e.into());
     }
-    fs::write(
-        files.trial(),
-        format!("{}\t{}", m.version, now_ms() / 1000),
-    )?;
+    fs::write(files.trial(), format!("{}\t{}", m.version, now_ms() / 1000))?;
     tracing::info!("trial of {}: restart mushd", m.version);
     Ok(())
 }
@@ -377,7 +381,10 @@ fn check_trial(files: &HelperFiles) {
             if old.exists() {
                 let bad = bin.with_file_name(format!("mush.bad{}", std::env::consts::EXE_SUFFIX));
                 let _ = fs::remove_file(&bad);
-                if fs::rename(&bin, &bad).and_then(|_| fs::rename(&old, &bin)).is_err() {
+                if fs::rename(&bin, &bad)
+                    .and_then(|_| fs::rename(&old, &bin))
+                    .is_err()
+                {
                     tracing::error!("cannot go back to the old program");
                     return;
                 }

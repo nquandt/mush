@@ -106,7 +106,8 @@ pub fn base64url(text: &str) -> Option<Vec<u8>> {
 
 impl Access {
     pub fn new(team: String, aud: String, emails: Vec<String>) -> Result<Access> {
-        let good = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+        let good =
+            |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
         if !good(&team) {
             bail!("the Access team is the first part of <team>.cloudflareaccess.com");
         }
@@ -153,7 +154,9 @@ impl Access {
         let mut keys = self.keys.lock().await;
         let old = keys.0.is_none_or(|at| at.elapsed() > KEEP_KEYS);
         // Ask again for a new kid, but not more than once each minute.
-        let may_ask = keys.0.is_none_or(|at| at.elapsed() > Duration::from_secs(60));
+        let may_ask = keys
+            .0
+            .is_none_or(|at| at.elapsed() > Duration::from_secs(60));
         if old || (!keys.1.contains_key(kid) && may_ask) {
             match self.download_keys().await {
                 Ok(k) => *keys = (Some(Instant::now()), k),
@@ -170,7 +173,8 @@ impl Access {
     /// Checks a token. Returns the email of the person.
     pub async fn check(&self, token: &str, now_secs: u64) -> Result<String> {
         let mut parts = token.split('.');
-        let (Some(h), Some(p), Some(s), None) = (parts.next(), parts.next(), parts.next(), parts.next())
+        let (Some(h), Some(p), Some(s), None) =
+            (parts.next(), parts.next(), parts.next(), parts.next())
         else {
             bail!("the token has a wrong format");
         };
@@ -212,7 +216,12 @@ mod tests {
     use super::*;
 
     fn access() -> Access {
-        Access::new("team".into(), "abc123".into(), vec!["Me@Example.com".into()]).unwrap()
+        Access::new(
+            "team".into(),
+            "abc123".into(),
+            vec!["Me@Example.com".into()],
+        )
+        .unwrap()
     }
 
     fn claims(aud: &str, iss: &str, exp: u64, email: &str) -> Claims {
@@ -236,11 +245,35 @@ mod tests {
     fn the_claims_must_match() {
         let a = access();
         let iss = "https://team.cloudflareaccess.com";
-        assert_eq!(a.claims(&claims("abc123", iss, 1000, "me@example.com"), 999).unwrap(), "me@example.com");
-        assert!(a.claims(&claims("other", iss, 1000, "me@example.com"), 999).is_err());
-        assert!(a.claims(&claims("abc123", "https://evil.cloudflareaccess.com", 1000, "me@example.com"), 999).is_err());
-        assert!(a.claims(&claims("abc123", iss, 1000, "me@example.com"), 2000).is_err());
-        assert!(a.claims(&claims("abc123", iss, 1000, "you@example.com"), 999).is_err());
+        assert_eq!(
+            a.claims(&claims("abc123", iss, 1000, "me@example.com"), 999)
+                .unwrap(),
+            "me@example.com"
+        );
+        assert!(
+            a.claims(&claims("other", iss, 1000, "me@example.com"), 999)
+                .is_err()
+        );
+        assert!(
+            a.claims(
+                &claims(
+                    "abc123",
+                    "https://evil.cloudflareaccess.com",
+                    1000,
+                    "me@example.com"
+                ),
+                999
+            )
+            .is_err()
+        );
+        assert!(
+            a.claims(&claims("abc123", iss, 1000, "me@example.com"), 2000)
+                .is_err()
+        );
+        assert!(
+            a.claims(&claims("abc123", iss, 1000, "you@example.com"), 999)
+                .is_err()
+        );
     }
 
     #[test]
@@ -253,6 +286,10 @@ mod tests {
         let a = access();
         assert!(a.check("abc", 0).await.is_err());
         // alg "none"
-        assert!(a.check("eyJhbGciOiJub25lIiwia2lkIjoieCJ9.e30.", 0).await.is_err());
+        assert!(
+            a.check("eyJhbGciOiJub25lIiwia2lkIjoieCJ9.e30.", 0)
+                .await
+                .is_err()
+        );
     }
 }

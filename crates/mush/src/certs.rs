@@ -17,9 +17,8 @@ use mush_core::{Key, Roster, policy};
 use mush_net::Node;
 use rcgen::{
     BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose,
-    GeneralSubtree, IsCa, Issuer, KeyPair, KeyUsagePurpose, NameConstraints, PKCS_ECDSA_P256_SHA256,
-    PublicKeyData,
-    SubjectPublicKeyInfo,
+    GeneralSubtree, IsCa, Issuer, KeyPair, KeyUsagePurpose, NameConstraints,
+    PKCS_ECDSA_P256_SHA256, PublicKeyData, SubjectPublicKeyInfo,
 };
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -78,7 +77,12 @@ pub fn make_ca(mesh: &str, suffix: &str, key: &KeyPair) -> Result<Vec<u8>> {
 }
 
 /// The CA of one machine. It is valid only for `full_name`.
-pub fn make_machine_ca(ca: &[u8], ca_key: &KeyPair, spki: &[u8], full_name: &str) -> Result<Vec<u8>> {
+pub fn make_machine_ca(
+    ca: &[u8],
+    ca_key: &KeyPair,
+    spki: &[u8],
+    full_name: &str,
+) -> Result<Vec<u8>> {
     let issuer = Issuer::from_ca_cert_der(&ca.to_vec().into(), ca_key)?;
     let mut p = CertificateParams::default();
     p.distinguished_name = name(&format!("mush {full_name}"));
@@ -92,7 +96,8 @@ pub fn make_machine_ca(ca: &[u8], ca_key: &KeyPair, spki: &[u8], full_name: &str
     let now = OffsetDateTime::now_utc();
     p.not_before = now - DAY;
     p.not_after = now + MACHINE_LIFE;
-    let public = SubjectPublicKeyInfo::from_der(spki).context("the TLS key of the machine is wrong")?;
+    let public =
+        SubjectPublicKeyInfo::from_der(spki).context("the TLS key of the machine is wrong")?;
     Ok(p.signed_by(&public, &issuer)?.der().to_vec())
 }
 
@@ -139,7 +144,8 @@ fn machine_key(node: &Node) -> Result<KeyPair> {
         return key_from(&pem);
     }
     let key = new_key()?;
-    node.dir().set_private_file(TLS_KEY, key.serialize_pem().as_bytes())?;
+    node.dir()
+        .set_private_file(TLS_KEY, key.serialize_pem().as_bytes())?;
     Ok(key)
 }
 
@@ -171,8 +177,14 @@ pub async fn run(node: Node) {
             }
             let k = key.as_ref().expect("set above");
             let me = node.key();
-            let want = match (policy::full_name(&r, &me), setting(&r, &format!("{CERT}{me}"))) {
-                (Some(full_name), Some(machine_ca)) => Want { full_name, machine_ca },
+            let want = match (
+                policy::full_name(&r, &me),
+                setting(&r, &format!("{CERT}{me}")),
+            ) {
+                (Some(full_name), Some(machine_ca)) => Want {
+                    full_name,
+                    machine_ca,
+                },
                 _ => {
                     *config.lock().unwrap_or_else(|e| e.into_inner()) = None;
                     return Ok(());
@@ -189,10 +201,13 @@ pub async fn run(node: Node) {
                 return Ok(());
             };
             let now = OffsetDateTime::now_utc();
-            let old = made.as_ref().is_none_or(|(w, at)| *w != want || now - *at > DAY);
+            let old = made
+                .as_ref()
+                .is_none_or(|(w, at)| *w != want || now - *at > DAY);
             if old {
-                let server = make_server(&want.machine_ca, k, &want.full_name)
-                    .context("the CA certificate of this machine does not agree with its TLS key")?;
+                let server = make_server(&want.machine_ca, k, &want.full_name).context(
+                    "the CA certificate of this machine does not agree with its TLS key",
+                )?;
                 let chain = vec![server.into(), want.machine_ca.clone().into()];
                 let private = rustls::pki_types::PrivatePkcs8KeyDer::from(k.serialize_der());
                 let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
@@ -243,9 +258,10 @@ async fn serve(listener: TcpListener, config: Shared) {
         };
         tokio::spawn(async move {
             let result: Result<()> = async {
-                let mut tls = tokio::time::timeout(Duration::from_secs(10), TlsAcceptor::from(c).accept(tcp))
-                    .await
-                    .context("the TLS start took too long")??;
+                let mut tls =
+                    tokio::time::timeout(Duration::from_secs(10), TlsAcceptor::from(c).accept(tcp))
+                        .await
+                        .context("the TLS start took too long")??;
                 let mut local = tokio::net::TcpStream::connect(("127.0.0.1", port))
                     .await
                     .with_context(|| format!("nothing listens on port {port}"))?;
@@ -267,7 +283,8 @@ pub async fn init(node: &Node) -> Result<()> {
     crate::owner::need(node, mush_core::Caps::MANAGE)?;
     node.reach(3).await;
     let r = node.roster();
-    let suffix = policy::suffix(&r).context("set the name ending first: mush set names home.internal")?;
+    let suffix =
+        policy::suffix(&r).context("set the name ending first: mush set names home.internal")?;
     if setting(&r, CA).is_some() {
         bail!("the mesh has a CA. Use `mush ca sign` for the machines");
     }
@@ -276,7 +293,8 @@ pub async fn init(node: &Node) -> Result<()> {
     }
     let key = new_key()?;
     let ca = make_ca(&r.name, &suffix, &key)?;
-    node.dir().set_private_file(CA_KEY, key.serialize_pem().as_bytes())?;
+    node.dir()
+        .set_private_file(CA_KEY, key.serialize_pem().as_bytes())?;
     crate::owner::set(node, CA, &B64.encode(&ca)).await?;
     println!("The mesh CA is for *.{suffix}. Its key is only on this device.");
     println!("Next: `mush ca sign` signs a certificate for each machine.");
@@ -301,9 +319,18 @@ pub async fn sign(node: &Node, only: &[String]) -> Result<()> {
         if !only.is_empty() && !only.contains(&m.name) {
             continue;
         }
-        let Some(full_name) = policy::full_name(&r, k) else { continue };
-        let Some(spki) = heard.get(k).map(|h| h.presence.tls.clone()).filter(|t| !t.is_empty()) else {
-            println!("{}: no TLS key yet. The machine must be on, with mush 0.2 or later.", m.name);
+        let Some(full_name) = policy::full_name(&r, k) else {
+            continue;
+        };
+        let Some(spki) = heard
+            .get(k)
+            .map(|h| h.presence.tls.clone())
+            .filter(|t| !t.is_empty())
+        else {
+            println!(
+                "{}: no TLS key yet. The machine must be on, with mush 0.2 or later.",
+                m.name
+            );
             continue;
         };
         if have(&r, k, &spki, &full_name) {
@@ -326,8 +353,12 @@ pub async fn sign(node: &Node, only: &[String]) -> Result<()> {
 
 /// The machine has a certificate for this key and this name, that is valid for 30 days more.
 fn have(r: &Roster, k: &Key, spki: &[u8], full_name: &str) -> bool {
-    let Some(der) = setting(r, &format!("{CERT}{k}")) else { return false };
-    let Ok((_, c)) = x509_parser::parse_x509_certificate(&der) else { return false };
+    let Some(der) = setting(r, &format!("{CERT}{k}")) else {
+        return false;
+    };
+    let Ok((_, c)) = x509_parser::parse_x509_certificate(&der) else {
+        return false;
+    };
     let names_ok = c
         .name_constraints()
         .ok()
@@ -357,7 +388,10 @@ pub async fn trust(node: &Node, remove: bool) -> Result<()> {
     let file = std::env::temp_dir().join(format!("mush-{}-ca.crt", r.mesh));
     std::fs::write(&file, pem(&ca))?;
     let question = if remove {
-        format!("Remove the CA of mesh \"{}\" from the trust store of this computer? [y/N]", r.name)
+        format!(
+            "Remove the CA of mesh \"{}\" from the trust store of this computer? [y/N]",
+            r.name
+        )
     } else {
         format!(
             "Trust the CA of mesh \"{}\" on this computer? It can sign certificates only for *.{suffix}. [y/N]",
@@ -372,7 +406,14 @@ pub async fn trust(node: &Node, remove: bool) -> Result<()> {
     let result = store::change(&r.name, &file, remove);
     let _ = std::fs::remove_file(&file);
     result?;
-    println!("{}", if remove { "Removed." } else { "Done. Start the browser again to use it." });
+    println!(
+        "{}",
+        if remove {
+            "Removed."
+        } else {
+            "Done. Start the browser again to use it."
+        }
+    );
     Ok(())
 }
 
@@ -404,10 +445,16 @@ mod store {
         let chain = format!("{home}/Library/Keychains/login.keychain-db");
         let f = file.to_string_lossy();
         if remove {
-            run("security", &["delete-certificate", "-c", &label(mesh), &chain])?;
+            run(
+                "security",
+                &["delete-certificate", "-c", &label(mesh), &chain],
+            )?;
         } else {
             // macOS asks for the password of the user.
-            run("security", &["add-trusted-cert", "-r", "trustRoot", "-k", &chain, &f])?;
+            run(
+                "security",
+                &["add-trusted-cert", "-r", "trustRoot", "-k", &chain, &f],
+            )?;
         }
         Ok(())
     }
@@ -422,14 +469,27 @@ mod store {
         } else if Path::new("/etc/pki/ca-trust/source/anchors").exists() {
             ("/etc/pki/ca-trust/source/anchors", "update-ca-trust")
         } else {
-            bail!("this system has no known trust store. Install the file of `mush ca show` by hand");
+            bail!(
+                "this system has no known trust store. Install the file of `mush ca show` by hand"
+            );
         };
-        let name: String = mesh.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).collect();
+        let name: String = mesh
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
         let target = format!("{dir}/mush-{name}.crt");
         if remove {
-            std::fs::remove_file(&target).with_context(|| format!("cannot remove {target}. Use sudo"))?;
+            std::fs::remove_file(&target)
+                .with_context(|| format!("cannot remove {target}. Use sudo"))?;
         } else {
-            std::fs::copy(file, &target).with_context(|| format!("cannot write {target}. Use sudo"))?;
+            std::fs::copy(file, &target)
+                .with_context(|| format!("cannot write {target}. Use sudo"))?;
         }
         run(update, &[])?;
         Ok(())
@@ -446,11 +506,15 @@ mod tests {
         let mut roots = rustls::RootCertStore::empty();
         roots.add(CertificateDer::from(ca.to_vec())).unwrap();
         let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-        let v = rustls::client::WebPkiServerVerifier::builder_with_provider(Arc::new(roots), provider)
-            .build()
-            .unwrap();
+        let v =
+            rustls::client::WebPkiServerVerifier::builder_with_provider(Arc::new(roots), provider)
+                .build()
+                .unwrap();
         let end = CertificateDer::from(chain[0].clone());
-        let middle: Vec<_> = chain[1..].iter().map(|c| CertificateDer::from(c.clone())).collect();
+        let middle: Vec<_> = chain[1..]
+            .iter()
+            .map(|c| CertificateDer::from(c.clone()))
+            .collect();
         v.verify_server_cert(
             &end,
             &middle,
@@ -466,25 +530,44 @@ mod tests {
         let ca_key = new_key().unwrap();
         let ca = make_ca("s2", "s2.internal", &ca_key).unwrap();
         let machine = new_key().unwrap();
-        let machine_ca = make_machine_ca(&ca, &ca_key, &machine.subject_public_key_info(), "lin1.s2.internal").unwrap();
+        let machine_ca = make_machine_ca(
+            &ca,
+            &ca_key,
+            &machine.subject_public_key_info(),
+            "lin1.s2.internal",
+        )
+        .unwrap();
         let server = make_server(&machine_ca, &machine, "lin1.s2.internal").unwrap();
-        check(&ca, &[server.clone(), machine_ca.clone()], "lin1.s2.internal").unwrap();
+        check(
+            &ca,
+            &[server.clone(), machine_ca.clone()],
+            "lin1.s2.internal",
+        )
+        .unwrap();
         // The certificate is not valid for a different name.
         assert!(check(&ca, &[server, machine_ca.clone()], "win1.s2.internal").is_err());
         // A stolen machine key cannot make a certificate for a different machine.
         let other = make_server(&machine_ca, &machine, "win1.s2.internal").unwrap();
         assert!(check(&ca, &[other, machine_ca.clone()], "win1.s2.internal").is_err());
         // A stolen CA key cannot make a valid certificate outside the name ending.
-        let outside = make_machine_ca(&ca, &ca_key, &machine.subject_public_key_info(), "bank.example.com").unwrap();
+        let outside = make_machine_ca(
+            &ca,
+            &ca_key,
+            &machine.subject_public_key_info(),
+            "bank.example.com",
+        )
+        .unwrap();
         let fake = make_server(&outside, &machine, "bank.example.com").unwrap();
         assert!(check(&ca, &[fake, outside], "bank.example.com").is_err());
         // The machine CA must be from this key.
-        assert!(make_server(&machine_ca, &new_key().unwrap(), "lin1.s2.internal").is_ok_and(|s| check(
-            &ca,
-            &[s, machine_ca.clone()],
-            "lin1.s2.internal"
-        )
-        .is_err()));
+        assert!(
+            make_server(&machine_ca, &new_key().unwrap(), "lin1.s2.internal").is_ok_and(|s| check(
+                &ca,
+                &[s, machine_ca.clone()],
+                "lin1.s2.internal"
+            )
+            .is_err())
+        );
         assert!(pem(&ca).starts_with("-----BEGIN CERTIFICATE-----\n"));
     }
 }

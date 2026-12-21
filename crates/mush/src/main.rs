@@ -1,19 +1,20 @@
 //! `mush`: the CLI of the owner. `mush daemon`, or the name `mushd`: the daemon of a machine.
 mod access;
-mod dns;
-mod names;
-mod wake;
-mod certs;
-mod resolver;
-mod control;
-mod install;
 mod browser;
+mod certs;
+mod control;
+mod dns;
+mod install;
+mod mailbox;
+mod names;
 mod owner;
 mod passkeys;
+mod resolver;
 mod sessions;
+mod svc;
 mod ui;
 mod update;
-mod svc;
+mod wake;
 
 use anyhow::{Context, Result};
 use clap::{Args, Parser, Subcommand};
@@ -626,7 +627,9 @@ async fn other(p: &Place, command: Command) -> Result<()> {
                 Command::Passkey(Passkey::Approve { request, rights }) => {
                     passkeys::approve(&node, &request, &rights).await
                 }
-                Command::Passkey(Passkey::Rm { passkey }) => passkeys::remove(&node, &passkey).await,
+                Command::Passkey(Passkey::Rm { passkey }) => {
+                    passkeys::remove(&node, &passkey).await
+                }
                 _ => unreachable!("the other commands are above"),
             };
             node.close().await;
@@ -688,6 +691,7 @@ async fn daemon(p: &Place, helper: Option<String>) -> Result<()> {
     tokio::spawn(wake::run(node.clone()));
     tokio::spawn(ui::serve_daemon(node.clone()));
     tokio::spawn(svc::serve(node.clone(), p.path(true)?));
+    tokio::spawn(mailbox::run(node.clone(), p.path(true)?));
     let result = tokio::select! {
         r = node.start().run() => r,
         r = stop_signal() => r,

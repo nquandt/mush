@@ -54,7 +54,10 @@ pub async fn approve(node: &Node, request: &str, rights: &str) -> Result<()> {
         name: request.name.clone(),
         caps,
     })?;
-    println!("The passkey \"{}\" is ready. The browser can sign in now.", request.name);
+    println!(
+        "The passkey \"{}\" is ready. The browser can sign in now.",
+        request.name
+    );
     share(node).await;
     Ok(())
 }
@@ -72,7 +75,9 @@ pub async fn remove(node: &Node, name: &str) -> Result<()> {
     let (id, name) = match found.as_slice() {
         [one] => one.clone(),
         [] => bail!("no passkey has the name or ID \"{name}\""),
-        _ => bail!("more than one passkey has the name \"{name}\": use the ID from `mush passkey ls`"),
+        _ => bail!(
+            "more than one passkey has the name \"{name}\": use the ID from `mush passkey ls`"
+        ),
     };
     node.sign(Kind::PasskeyRemove { id })?;
     println!("Removed the passkey \"{name}\". Each machine refuses it when it gets the news.");

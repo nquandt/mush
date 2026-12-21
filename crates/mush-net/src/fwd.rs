@@ -67,7 +67,12 @@ async fn answer(node: &Node, from: &Key, mut send: SendStream, mut recv: RecvStr
     join(tcp, send, recv).await
 }
 
-async fn answer_service(node: &Node, from: &Key, mut send: SendStream, mut recv: RecvStream) -> Result<()> {
+async fn answer_service(
+    node: &Node,
+    from: &Key,
+    mut send: SendStream,
+    mut recv: RecvStream,
+) -> Result<()> {
     let len = timeout(CONNECT, recv.read_u8()).await?? as usize;
     let mut name = vec![0; len];
     timeout(CONNECT, recv.read_exact(&mut name)).await??;

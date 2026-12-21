@@ -46,7 +46,10 @@ pub enum What {
     Reboot,
     PowerOff,
     /// Send a Wake-on-LAN packet for a different machine on the same network.
-    Wake { mac: [u8; 6], broadcast: [u8; 4] },
+    Wake {
+        mac: [u8; 6],
+        broadcast: [u8; 4],
+    },
 }
 
 /// One request of the owner.

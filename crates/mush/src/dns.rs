@@ -35,7 +35,9 @@ pub async fn run(node: Node) {
     };
     let mut buf = [0u8; 512];
     loop {
-        let Ok((n, from)) = socket.recv_from(&mut buf).await else { continue };
+        let Ok((n, from)) = socket.recv_from(&mut buf).await else {
+            continue;
+        };
         if let Some(reply) = answer(&node.roster(), &buf[..n])
             && let Err(e) = socket.send_to(&reply, from).await
         {
@@ -142,7 +144,12 @@ mod tests {
         let a = answer(&r, &query("NAS.home.internal", A)).unwrap();
         assert_eq!(a[3] & 0x0f, NOERROR);
         assert_eq!(u16::from_be_bytes([a[6], a[7]]), 1);
-        let ip = Ipv4Addr::new(a[a.len() - 4], a[a.len() - 3], a[a.len() - 2], a[a.len() - 1]);
+        let ip = Ipv4Addr::new(
+            a[a.len() - 4],
+            a[a.len() - 3],
+            a[a.len() - 2],
+            a[a.len() - 1],
+        );
         assert_eq!(ip.octets()[0], 127);
         let six = answer(&r, &query("nas.home.internal", 28)).unwrap();
         assert_eq!((six[3] & 0x0f, six[7]), (NOERROR, 0));
@@ -177,7 +184,13 @@ mod tests {
         store.insert([s]);
         if let Some(n) = names {
             store
-                .sign(&root, Kind::Setting { name: "names".into(), value: n.into() })
+                .sign(
+                    &root,
+                    Kind::Setting {
+                        name: "names".into(),
+                        value: n.into(),
+                    },
+                )
                 .unwrap();
         }
         store.roster().clone()

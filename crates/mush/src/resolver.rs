@@ -59,7 +59,10 @@ mod imp {
             ));
         }
         script.push_str("Clear-DnsClientCache");
-        crate::install::run("powershell.exe", &["-NoProfile", "-NonInteractive", "-Command", &script])?;
+        crate::install::run(
+            "powershell.exe",
+            &["-NoProfile", "-NonInteractive", "-Command", &script],
+        )?;
         Ok(())
     }
 }
@@ -75,7 +78,8 @@ mod imp {
     pub fn apply(old: &Wanted, w: &Wanted) -> Result<()> {
         // A restart of macOS removes the aliases, so add each one again.
         for ip in &w.addresses {
-            let has = crate::install::run("ifconfig", &["lo0"]).is_ok_and(|o| o.contains(&format!("inet {ip} ")));
+            let has = crate::install::run("ifconfig", &["lo0"])
+                .is_ok_and(|o| o.contains(&format!("inet {ip} ")));
             if !has {
                 crate::install::run("ifconfig", &["lo0", "alias", &ip.to_string(), "up"])?;
             }
@@ -95,7 +99,10 @@ mod imp {
         }
         if let Some(s) = &w.suffix {
             fs::create_dir_all(DIR)?;
-            fs::write(format!("{DIR}/{s}"), format!("{MARK}\nnameserver {}\nport 53\n", dns::ADDRESS))?;
+            fs::write(
+                format!("{DIR}/{s}"),
+                format!("{MARK}\nnameserver {}\nport 53\n", dns::ADDRESS),
+            )?;
         }
         Ok(())
     }

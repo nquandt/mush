@@ -59,13 +59,17 @@ pub async fn serve(gate: &dyn Gate, from: Reader, to: Writer) -> Result<()> {
         Ok(r) => r.label(),
         Err(_) => "browser".into(),
     };
-    let allowed = rights.as_ref().map_err(|e| anyhow::anyhow!("{e:#}")).and_then(|r| r.caps(gate)).and_then(|caps| {
-        let needs = needs(gate, &op);
-        if !caps.has(needs) {
-            bail!("this device does not have the right `{needs}`");
-        }
-        Ok(())
-    });
+    let allowed = rights
+        .as_ref()
+        .map_err(|e| anyhow::anyhow!("{e:#}"))
+        .and_then(|r| r.caps(gate))
+        .and_then(|caps| {
+            let needs = needs(gate, &op);
+            if !caps.has(needs) {
+                bail!("this device does not have the right `{needs}`");
+            }
+            Ok(())
+        });
     let started = match allowed {
         Ok(()) => begin(gate, &op),
         Err(e) => Err(e),
@@ -90,7 +94,10 @@ pub async fn serve(gate: &dyn Gate, from: Reader, to: Writer) -> Result<()> {
 enum Rights {
     Device(Key),
     /// The rights of the order, but never more than the passkey has now.
-    Browser { passkey: Vec<u8>, granted: Caps },
+    Browser {
+        passkey: Vec<u8>,
+        granted: Caps,
+    },
 }
 
 impl Rights {
@@ -338,7 +345,10 @@ fn wake(mac: &[u8; 6], broadcast: &[u8; 4]) -> Result<()> {
     socket.set_broadcast(true)?;
     let mut sent = 0;
     for _ in 0..3 {
-        for to in [std::net::Ipv4Addr::from(*broadcast), std::net::Ipv4Addr::BROADCAST] {
+        for to in [
+            std::net::Ipv4Addr::from(*broadcast),
+            std::net::Ipv4Addr::BROADCAST,
+        ] {
             for port in [9, 7] {
                 if socket.send_to(&packet, (to, port)).is_ok() {
                     sent += 1;
