@@ -254,8 +254,14 @@ async fn open(node: &Node, req: Request, r: BufReader<Reader>, mut w: Writer) ->
 // ---- the commands, for tests and scripts ----
 
 async fn connect(p: &Place) -> Result<(Reader, Writer)> {
-    let dir = p.path(true)?;
-    let path = if crate::install::layout().machine == dir {
+    // Without --dir, a program on an installed machine uses the mushd of the machine.
+    let installed = crate::install::layout().machine;
+    let dir = match &p.dir {
+        Some(d) => d.clone(),
+        None if installed.exists() => installed.clone(),
+        None => p.path(true)?,
+    };
+    let path = if installed == dir {
         // The key of an installed machine is only for mushd. The path does not need it.
         path(&dir, &Key([0; 32]))
     } else {
