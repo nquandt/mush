@@ -64,6 +64,10 @@ impl Plan {
         }
         for c in &self.own {
             if old.is_none_or(|o| !o.own.contains(c)) {
+                if before.contains(&c.url) {
+                    // A new token: a removal closes the connection with the old one.
+                    ep.remove_relay(&c.url).await;
+                }
                 ep.insert_relay(c.url.clone(), Arc::new(c.clone())).await;
                 debug!("own relay: {}", c.url);
             }

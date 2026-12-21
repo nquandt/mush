@@ -243,12 +243,16 @@ pub async fn ls(node: &Node) -> Result<()> {
         .map(|(k, _)| *k)
         .collect();
     // "Online" is never a guess: dial each machine, 20 at a time.
-    let mut live: HashMap<Key, bool> = HashMap::new();
+    // The value is true for a direct path, false for a path through a relay.
+    let mut live: HashMap<Key, Option<bool>> = HashMap::new();
     for part in machines.chunks(20) {
         let mut dials = JoinSet::new();
         for k in part.iter().copied().filter(|k| r.is_machine(k)) {
             let node = node.clone();
-            dials.spawn(async move { (k, node.connect(&k).await.is_ok()) });
+            dials.spawn(async move {
+                let path = node.connect(&k).await.ok().map(|c| mush_net::session::is_direct(&c));
+                (k, path)
+            });
         }
         while let Some(Ok((k, ok))) = dials.join_next().await {
             live.insert(k, ok);
@@ -280,7 +284,8 @@ pub async fn ls(node: &Node) -> Result<()> {
             new.push(format!("  {}  {}", m.name, machine_code(k)));
         }
         let contact = match (live.get(k), h) {
-            (Some(true), _) => "reachable now".into(),
+            (Some(Some(true)), _) => "reachable now, direct".into(),
+            (Some(Some(false)), _) => "reachable now, relay".into(),
             (_, Some(h)) => format!("last news {}", ago(h.at)),
             _ => "no news".into(),
         };

@@ -369,7 +369,7 @@ Above some thousands of machines, a full roster on each machine is the wrong des
 
 **Speed.** At 125 kB/s, a copy of 1 GB needs about 2.3 hours. The portal and the CLI show "relay" and the expected time before a large copy starts.
 
-To change the relay, the owner signs one `setting` statement: `mush relay add https://relay.example.com`. Both relays stay active until each machine uses the new one. Then the owner removes the old one. The guide for a private relay must include its access check, because an open relay serves everybody.
+To change the relay, the owner signs one `setting` statement: `mush relay add https://relay.example.com`. Both relays stay active until each machine uses the new one. Then the owner removes the old one. The guide for a private relay must include its access check, because an open relay serves everybody. [relay.md](relay.md) is that guide: `mush set relay.<label> "<url> <token>"`, and `mush set relay.public off`.
 
 ### 5.4 The optional mailbox
 

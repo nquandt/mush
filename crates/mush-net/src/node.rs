@@ -233,7 +233,7 @@ impl Node {
             local_ports: HashMap::new(),
         };
         let ep = net.bind_with(&me, &[JOIN, SYNC, OP, FWD], search).await?;
-        Ok(Node(Arc::new(Inner {
+        let node = Node(Arc::new(Inner {
             ep,
             me,
             dir,
@@ -248,7 +248,9 @@ impl Node {
             synced: AtomicBool::new(false),
             local: OnceCell::new(),
             relays: Mutex::new(None),
-        })))
+        }));
+        node.sync_relays().await;
+        Ok(node)
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -1171,13 +1173,21 @@ impl Node {
         }
         loop {
             let changed = self.changed();
-            let plan = crate::relays::Plan::of(&self.roster());
-            let old = self.0.relays.lock().unwrap_or_else(|e| e.into_inner()).clone();
-            if old.as_ref() != Some(&plan) {
-                plan.apply(&self.0.ep, old.as_ref()).await;
-                *self.0.relays.lock().unwrap_or_else(|e| e.into_inner()) = Some(plan);
-            }
+            self.sync_relays().await;
             changed.await;
+        }
+    }
+
+    /// Gives the endpoint the relays of the settings now.
+    async fn sync_relays(&self) {
+        if !matches!(self.0.net, Net::Internet) {
+            return;
+        }
+        let plan = crate::relays::Plan::of(&self.roster());
+        let old = self.0.relays.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if old.as_ref() != Some(&plan) {
+            plan.apply(&self.0.ep, old.as_ref()).await;
+            *self.0.relays.lock().unwrap_or_else(|e| e.into_inner()) = Some(plan);
         }
     }
 

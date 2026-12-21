@@ -35,6 +35,7 @@ Each mushd serves the portal on `http://localhost:7120`. Sign in with a passkey.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): the design, the security rules and the build order.
 - [docs/portal-api.md](docs/portal-api.md): the API of the portal.
 - [docs/doors.md](docs/doors.md): open the portal from other computers: mesh names, Cloudflare Tunnel, Tailscale or your own proxy.
+- [docs/relay.md](docs/relay.md): run your own relay with a token, and stop the public relays.
 
 ## Build
 
