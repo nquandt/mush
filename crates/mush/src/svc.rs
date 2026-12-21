@@ -14,7 +14,8 @@
 //! - `{"op":"offer","service":"drover.agent","port":9000}`: streams to the service go to the
 //!   local TCP port. The offer ends when the connection closes.
 //! - `{"op":"open","machine":"lin1","service":"drover.agent"}`, or with `"port":22` in place of
-//!   `service`: after the answer, the connection carries the bytes of the stream.
+//!   `service`: after the answer, the connection carries the bytes of the stream. When the other
+//!   side closes the stream, `mushd` closes the connection.
 //!
 //! The signed policy of the mesh decides which machine can open which service:
 //! `mush set allow.agents "tag:worker tag:worker svc:drover.agent"`.
@@ -229,8 +230,16 @@ async fn open(node: &Node, req: Request, r: BufReader<Reader>, mut w: Writer) ->
         w.shutdown().await?;
         anyhow::Ok(())
     };
-    let (a, b) = tokio::join!(up, down);
-    a.and(b)
+    // A named pipe cannot close one direction. So the stream ends when the other side ends:
+    // the return closes the connection, and the program reads the end.
+    tokio::pin!(up);
+    tokio::select! {
+        r = down => r,
+        r = &mut up => match r {
+            Ok(()) => std::future::pending().await,
+            Err(e) => Err(e),
+        },
+    }
 }
 
 // ---- the commands, for tests and scripts ----

@@ -632,6 +632,8 @@ The plan was a static page with iroh in WebAssembly ([spike 5](spikes/05-browser
 
 All streams between machines are refused by default. The owner signs a policy, for example "machines with the tag `worker` can reach `drover.agent` on machines with the tag `worker`". mush does not know what the stream contains.
 
+[services.md](services.md) gives the socket paths, the protocol and the policy items `svc:<name>`.
+
 This is the line between the two projects: **mush knows which machines exist and how to reach them. Other programs decide what runs there.**
 
 ### 10.1 Option: private names and HTTPS
@@ -863,6 +865,14 @@ Open in step 5: the NRPT rule on a Windows machine with the real helper (the Dro
 - With the correct token, the relay accepted win1, lin1 and the control device.
 - After `relay.public off`, win1 removed the n0 relays. After `relay.public on`, it used them again.
 - A fault that the test found and that is now repaired: a new token was used only after about 35 s. Now the machine closes the connection with the old token at once.
+
+**Step 6: the service socket works (2026-12-20).** A rule item `svc:<name>` permits a service, and a service stream uses `mush/fwd/1` with port 0 and the name. Tests that passed:
+
+- A network test: no rule refuses the stream, the rule opens it, a different name is refused, only one program can offer a name, and after the end of the offer nothing answers.
+- Live: lin1 (Linux socket, mode 0660) offered `echo.test`. win1 (named pipe) read the roster, and `mush service open lin1 echo.test` got the answer of lin1 in 0.08 s. An unknown service got the policy error, and an unknown machine got its error.
+- A fault that the test found and that is now repaired: a named pipe cannot close one direction, so the stream did not end. Now `mushd` closes the connection when the other side ends.
+
+Open in step 6: the mailbox, and wake with a real sleeping machine.
 
 **Step 7 works on one computer (2026-12-20).** Each mushd serves the portal, and a browser signs in with a passkey. Tests on win1 (Windows) and lin1 (WSL), with a test authenticator in Chrome that makes real P-256 WebAuthn signatures:
 
