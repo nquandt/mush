@@ -857,6 +857,13 @@ Open in step 5: the NRPT rule on a Windows machine with the real helper (the Dro
 
 **Step 6: `forward` and `wake` work (2026-12-20).** `forward` came with step 2. For `wake`, each machine gives the MAC and the IPv4 network of each private card in its presence record. `mush wake nas` selects a machine with recent news on the same network, and its helper sends the magic packet to the broadcast address of that network and to 255.255.255.255, on ports 9 and 7. A test passed: win1 sent the packet for lin1 over the WSL network, and lin1 got 102 correct bytes. Open: a real sleeping machine on the LAN of the cluster.
 
+**Step 6: own relays work (2026-12-20).** `mush set relay.<label> "<url> <token>"` adds a relay, and `mush set relay.public off` stops the public relays. Each machine changes its relays when the setting arrives, with no restart. [relay.md](relay.md) is the guide. A test with `iroh-relay` 1.7.0 and `shared_token` access in WSL passed:
+
+- With a wrong token, the relay refused win1 and lin1 ("not authorized").
+- With the correct token, the relay accepted win1, lin1 and the control device.
+- After `relay.public off`, win1 removed the n0 relays. After `relay.public on`, it used them again.
+- A fault that the test found and that is now repaired: a new token was used only after about 35 s. Now the machine closes the connection with the old token at once.
+
 **Step 7 works on one computer (2026-12-20).** Each mushd serves the portal, and a browser signs in with a passkey. Tests on win1 (Windows) and lin1 (WSL), with a test authenticator in Chrome that makes real P-256 WebAuthn signatures:
 
 - **Add this browser** made a passkey and a request. `mush passkey approve` on a control device showed the same check code as the page.
