@@ -8,6 +8,8 @@
 //!   `<ports>` is `*`, or a list such as `22,80,8000-8100,svc:drover.agent`. An item `svc:<name>`
 //!   is a service that a program offers on the local socket of `mushd` (section 10). `*` is all
 //!   ports, but no service. An empty value removes the rule.
+//! - `portal.name` = `<name> <who>`, for example `mush.example.com tag:desk`. On these machines,
+//!   the name goes to the portal of the same machine and not to the public door.
 //!
 //! The default is no access. A rule permits each program on a `<from>` machine to open TCP
 //! connections to the ports of the `<to>` machine. It does not permit the reverse.
@@ -16,6 +18,7 @@ use std::{collections::BTreeMap, net::Ipv4Addr};
 
 pub const NAMES: &str = "names";
 pub const ALLOW: &str = "allow.";
+pub const PORTAL_NAME: &str = "portal.name";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Who {
@@ -181,6 +184,29 @@ pub fn good_suffix(s: &str) -> bool {
     s.split('.').count() >= 2 && s.split('.').all(crate::statement::good_name)
 }
 
+/// The value of `portal.name`: the name in lower case, and the machines that use it.
+pub fn parse_portal_name(text: &str) -> Result<(String, Who), String> {
+    let parts: Vec<&str> = text.split_whitespace().collect();
+    let [name, who] = parts[..] else {
+        return Err(
+            "write a name and the machines that use it, for example \"mush.example.com tag:desk\""
+                .into(),
+        );
+    };
+    let name = name.to_lowercase();
+    if name.len() > 253 || !good_suffix(&name) {
+        return Err(format!("\"{name}\" is not a name such as mush.example.com"));
+    }
+    let who = Who::parse(who).ok_or(format!("\"{who}\" is not *, tag:<tag> or a machine name"))?;
+    Ok((name, who))
+}
+
+/// The public name that goes to the portal of the machine `key` on that machine itself.
+pub fn portal_name(roster: &Roster, key: &Key) -> Option<String> {
+    let (name, who) = parse_portal_name(roster.settings.get(PORTAL_NAME)?).ok()?;
+    who.matches(roster, key).then_some(name)
+}
+
 /// The full name of a machine, for example `nas.home.internal`.
 pub fn full_name(roster: &Roster, key: &Key) -> Option<String> {
     let suffix = suffix(roster)?;
@@ -258,6 +284,23 @@ mod tests {
             "a b svc:-x",
         ] {
             assert!(Rule::parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn portal_names() {
+        let ok = parse_portal_name("Mush.example.com  tag:desk").unwrap();
+        assert_eq!(ok, ("mush.example.com".into(), Who::Tag("desk".into())));
+        for bad in [
+            "",
+            "mush.example.com",
+            "localhost *",
+            "mush.example.com * x",
+            "mush.example.com tag:",
+            "a.b#c *",
+            "1.2.3.4\n5.6.7.8 x.y *",
+        ] {
+            assert!(parse_portal_name(bad).is_err(), "{bad}");
         }
     }
 

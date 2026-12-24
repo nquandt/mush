@@ -171,6 +171,8 @@ pub fn uninstall(keep_data: bool) -> Result<()> {
     }
     let l = layout();
     remove_services()?;
+    #[cfg(all(feature = "portal", feature = "names"))]
+    crate::door::clear();
     firewall(&l, false)?;
     #[cfg(unix)]
     {

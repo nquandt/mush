@@ -30,6 +30,13 @@ pub fn wanted(r: &Roster) -> Wanted {
     if suffix.is_some() {
         addresses.push(dns::ADDRESS);
     }
+    #[cfg(all(target_os = "macos", feature = "portal"))]
+    if r.settings
+        .get(policy::PORTAL_NAME)
+        .is_some_and(|v| !v.is_empty())
+    {
+        addresses.push(crate::door::ADDRESS);
+    }
     addresses.sort();
     Wanted { suffix, addresses }
 }

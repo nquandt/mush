@@ -726,6 +726,28 @@ Let's Encrypt is the first one. The validation is DNS-01, because the machines h
 - A browser with its own secure DNS can ignore the system setting. Then the names do not work until the owner changes the browser setting.
 - A program that listens on all addresses of a machine can block the local address for the same port.
 
+### 10.2 Option: the public name of the portal, on the same computer
+
+Status: part 1 works on Linux with a real install, and on Windows with a helper that an administrator started by hand (2026-12-23). Off by default. Part 2, the certificate from Let's Encrypt with DNS-01, is not made yet.
+
+A public door gives the portal one name, for example `mush.example.com`. With this option, a computer in the mesh opens the same name from its own `mushd`, and does not use the public door. Other computers continue to use the public door.
+
+- **The setting** is `portal.name` = `<name> <who>`, for example `mush.example.com tag:desk`. `<who>` is `*`, `tag:<tag>` or a machine name.
+- **mushd** ends HTTPS on `127.63.255.54:443`. Only programs on the same computer can reach this address. The certificate and its key are the files `portal.crt` and `portal.key` (PEM) in the folder of mushd. mushd listens only while the certificate is good for the name, and it reads the files again each 10 seconds.
+- **The helper** asks `https://<name>/api/b/hello` at that address each 3 seconds. While the mushd of this mesh answers, the hosts file has one line for the name. After two bad checks, the helper removes the line, and the name goes to the public door. The helper also removes the line when it stops, and `mush uninstall` removes it.
+
+**Why the hosts file and not the names of section 10.1.** A browser with its own secure DNS can ignore a DNS rule, but Chrome, Edge and Firefox read the hosts file also with secure DNS forced on (test on Windows, 2026-12-23). The hosts file changes one exact name, so the other names of the domain stay public.
+
+**The hosts file.** mush changes only the line that ends with `# mush: the portal of this computer`. All other bytes stay. If a different line has the name, mush changes nothing and writes a warning.
+
+**The name gives no right.** The passkey and the checks of each target machine stay the same. The passkey domain is the same on both paths, so one passkey is for both.
+
+Tests that passed: in a Debian container with systemd, the public site came back 5.9 s after a stop of mushd, and the local portal 2.9 s after the start. A killed mushd, a certificate for a wrong name, a tag that the machine does not have, a stop of the helper and `mush uninstall` gave the correct hosts file. On Windows, with the real hosts file, the line went away 9.8 s after a stop of mushd and came back 2.6 s after the start. Chrome and Edge were open all the time. They changed from the public site to the local portal in 0.3 s, a WebSocket started, and after the stop they changed to the public site in 0.3 s.
+
+**Limit:** after mushd came back, the open browsers stayed on the public site for more than 40 s (the test then stopped). The probable cause is that a browser keeps its open connection to the public door. A restart of mushd that takes only some seconds does not remove the line, so it does not cause this.
+
+Open: the time until an open browser goes back to the local portal, the helper as a Windows service, a Windows computer with IPv6 (the hosts file has only an IPv4 address, and the public name can also have an IPv6 address), a real passkey on both paths, and macOS. On macOS, `mushd` has no administrator rights, and the system can refuse port 443 on one address. Then the name stays public.
+
 ## 11. What Drover taught us
 
 | Drover experience | Rule in mush |

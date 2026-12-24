@@ -321,6 +321,15 @@ pub async fn run_helper(dir: Dir, socket: &str) -> Result<()> {
             Some(store.roster().clone())
         }));
     }
+    #[cfg(all(feature = "portal", feature = "names"))]
+    {
+        let gate = gate.clone();
+        tokio::spawn(crate::door::keep(gate.config.machine, move || {
+            let _ = gate.update();
+            let store = gate.store.lock().unwrap_or_else(|e| e.into_inner());
+            Some(store.roster().clone())
+        }));
+    }
     ipc::listen(socket, &daemon, move |mut r, w| {
         let gate = gate.clone();
         let files = files.clone();

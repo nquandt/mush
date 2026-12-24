@@ -79,6 +79,24 @@ fn the_policy_permits_only_what_the_rules_say() {
     assert_eq!(policy::machine_of(r, "nas.other.internal"), None);
     assert_eq!(policy::machine_of(r, "xnas.home.internal"), None);
 
+    assert_eq!(policy::portal_name(r, &laptop), None);
+    setting(
+        &mut store,
+        &root,
+        "portal.name",
+        "mush.example.com tag:desk",
+    );
+    let r = store.roster();
+    let name = Some("mush.example.com".to_string());
+    assert_eq!(policy::portal_name(r, &laptop), name);
+    assert_eq!(policy::portal_name(r, &desk2), name);
+    assert_eq!(
+        policy::portal_name(r, &nas),
+        None,
+        "nas has a different tag"
+    );
+    assert_eq!(policy::portal_name(r, &root.public()), None);
+
     let a = policy::local_addresses(r);
     assert_eq!(a.len(), 3);
     let mut ips: Vec<_> = a.values().collect();

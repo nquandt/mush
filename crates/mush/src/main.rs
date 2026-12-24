@@ -8,6 +8,8 @@ mod certs;
 mod control;
 #[cfg(feature = "names")]
 mod dns;
+#[cfg(all(feature = "portal", feature = "names"))]
+mod door;
 mod facts;
 mod install;
 #[cfg(feature = "mailbox")]
@@ -568,10 +570,13 @@ async fn other(p: &Place, command: Command) -> Result<()> {
         } => sessions::setup(p.open(true)?, &daemon, user),
         Command::Helper { socket, .. } => {
             let socket = socket.context("give --socket")?;
-            tokio::select! {
+            let result = tokio::select! {
                 r = sessions::run_helper(p.open(true)?, &socket) => r,
                 r = stop_signal() => r,
-            }
+            };
+            #[cfg(all(feature = "portal", feature = "names"))]
+            door::clear();
+            result
         }
         Command::Device(Device::Request { name }) => {
             owner::request(

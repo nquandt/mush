@@ -704,6 +704,9 @@ pub async fn set(node: &Node, name: &str, value: &str) -> Result<()> {
     if name == policy::NAMES && !value.is_empty() && !policy::good_suffix(value.trim_matches('.')) {
         bail!("the name ending has two parts or more, such as home.internal or mesh.example.com");
     }
+    if name == policy::PORTAL_NAME && !value.is_empty() {
+        policy::parse_portal_name(value).map_err(|e| anyhow::anyhow!(e))?;
+    }
     if let Some(label) = name.strip_prefix(policy::ALLOW) {
         if !mush_core::statement::good_name(label) {
             bail!("the label of a rule has only a-z, 0-9 and -, for example allow.web");
@@ -764,6 +767,13 @@ pub async fn names(node: &Node) -> Result<()> {
             .as_deref()
             .unwrap_or("none. Set it with `mush set names home.internal`")
     );
+    if let Some(v) = r
+        .settings
+        .get(policy::PORTAL_NAME)
+        .filter(|v| !v.is_empty())
+    {
+        println!("Name of the portal and its machines: {v}");
+    }
     let rules = policy::rules(&r);
     if rules.is_empty() {
         println!("Rules: none. No machine can open a port on a different machine.");

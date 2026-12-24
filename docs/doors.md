@@ -17,6 +17,7 @@ The door only keeps strangers away from the page. It gives no right to act. Only
 |---|---|---|---|
 | [This machine](#this-machine) | `localhost` | No | Nothing |
 | [Mesh names](#mesh-names-with-the-mesh-ca) | The mesh CA | No | mushd, and the mesh CA |
+| [Public name, on this machine](#the-public-name-on-this-machine) | Your certificate | Yes | mushd |
 | [Cloudflare Tunnel](#cloudflare-tunnel-and-access) | Cloudflare | Yes | Nothing |
 | [Tailscale](#tailscale) | Tailscale | No | Tailscale |
 | [Your own proxy](#your-own-proxy) | Your proxy | Yes | Nothing, or your VPN |
@@ -82,6 +83,29 @@ Use this door to open the portal from anywhere, with your own domain. One name, 
 `cloudflared` sends the original `Host` to the service, so the passkey domain is `mush.example.com` on all machines. Do not set `httpHostHeader` in the tunnel settings.
 
 `mush ui --host` with `--access-team` and `--access-aud` is the older form of this door, for a control device. See [portal-api.md](portal-api.md).
+
+## The public name, on this machine
+
+Use this with a public door. A computer in the mesh then opens the same address, for example `https://mush.example.com`, from its own mushd. It does not go through the public door or its login. When mushd stops, the name goes to the public door again after about 10 seconds. The sign-in with a passkey stays the same.
+
+1. Get a certificate for the name from a CA that your browser trusts. Put the chain in `portal.crt` and the private key in `portal.key`, as PEM files, in the folder of mushd:
+
+   | System | Folder |
+   |---|---|
+   | Linux | `/var/lib/mush/machine` |
+   | Windows | `C:\ProgramData\mush\machine` |
+
+   On Linux, the account `mush` must own the two files. mush does not renew this certificate.
+
+2. On a control device, set the name and the machines that use it (`*`, `tag:<tag>` or a machine name):
+
+   ```
+   mush set portal.name "mush.example.com tag:desk"
+   ```
+
+The helper needs one minute or less to see the setting. It then adds one line to the hosts file of each of these machines. To stop it, run `mush set portal.name ""`.
+
+If the name continues to go to the public door, read the log of mushd. It says if the certificate is missing or not good, or if a different program uses port 443.
 
 ## Tailscale
 

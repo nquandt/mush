@@ -1,0 +1,36 @@
+#!/bin/sh
+# Adds this computer to a mush mesh. The ISO of build-iso.sh installs this script.
+#
+#   sudo mush-setup              ask for the invite
+#   mush-setup --first-boot      use the invite of the ISO (mush-firstboot.service)
+set -eu
+here=/opt/mush-setup
+fail() { echo "mush-setup: $*" >&2; exit 1; }
+
+[ "$(id -u)" -eq 0 ] || fail "run the command with sudo"
+. "$here/setup.conf"
+
+if [ "${1:-}" = --first-boot ]; then
+    invite=$(cat "$here/invite")
+else
+    printf 'Invite (from "mush invite"): '
+    read -r invite
+    # Accept the full line "mush join mush1_...".
+    invite=${invite##* }
+fi
+
+# The first boot can try to join at the same time.
+exec 9>/run/mush-setup.lock
+flock 9
+if [ -e /etc/systemd/system/mushd.service ]; then
+    rm -f "$here/invite"
+    echo "mush is already installed."
+    exit 0
+fi
+
+out=$("$here/mush" install "$invite" --user "$MUSH_USER" 2>&1 9>&-) || fail "$out"
+printf '%s\n' "$out"
+# The invite is not necessary now.
+rm -f "$here/invite"
+code=$(printf '%s\n' "$out" | sed -n 's/^Check code: //p')
+printf 'mush: this computer is in the mesh. Check code: %s\n\n' "$code" >/etc/issue.d/mush.issue

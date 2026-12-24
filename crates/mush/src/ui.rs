@@ -517,6 +517,26 @@ pub async fn serve_daemon(node: Node) {
     if listen == "off" {
         return;
     }
+    let work = std::env::temp_dir().join(format!("mush-portal-{}", node.key().short()));
+    let _ = std::fs::remove_dir_all(&work);
+    if let Err(e) = std::fs::create_dir_all(&work) {
+        tracing::info!("the portal has no temporary folder: {e}");
+        return;
+    }
+    let app = Arc::new(App {
+        ep: node.endpoint().clone(),
+        node: node.clone(),
+        token: String::new(),
+        // Only `mush ui` compares the port.
+        port: DEFAULT_PORT,
+        remote: None,
+        work,
+        sign: Default::default(),
+        browser: true,
+    });
+    let pages = router(app);
+    #[cfg(feature = "names")]
+    tokio::spawn(crate::door::run(node, pages.clone()));
     let listener = match TcpListener::bind(listen.as_str()).await {
         Ok(l) => l,
         Err(e) => {
@@ -524,28 +544,8 @@ pub async fn serve_daemon(node: Node) {
             return;
         }
     };
-    let work = std::env::temp_dir().join(format!("mush-portal-{}", node.key().short()));
-    let _ = std::fs::remove_dir_all(&work);
-    if let Err(e) = std::fs::create_dir_all(&work) {
-        tracing::info!("the portal has no temporary folder: {e}");
-        return;
-    }
-    let port = listener
-        .local_addr()
-        .map(|a| a.port())
-        .unwrap_or(DEFAULT_PORT);
-    let app = Arc::new(App {
-        ep: node.endpoint().clone(),
-        node,
-        token: String::new(),
-        port,
-        remote: None,
-        work,
-        sign: Default::default(),
-        browser: true,
-    });
     tracing::info!("the portal listens on {listen}");
-    if let Err(e) = axum::serve(listener, router(app)).await {
+    if let Err(e) = axum::serve(listener, pages).await {
         tracing::info!("the portal stopped: {e}");
     }
 }

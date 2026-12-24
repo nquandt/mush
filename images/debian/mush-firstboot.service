@@ -1,0 +1,16 @@
+[Unit]
+Description=Add this computer to the mush mesh with the invite of the ISO
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/opt/mush-setup/invite
+
+[Service]
+Type=oneshot
+ExecStart=/opt/mush-setup/mush-setup --first-boot
+# The network or the member can need a moment. Try again until the join works.
+Restart=on-failure
+RestartSec=30
+TimeoutStartSec=infinity
+
+[Install]
+WantedBy=multi-user.target
