@@ -445,6 +445,13 @@ fn svc_folder(socket: &str, daemon: &Path) -> Result<()> {
     let parent = Path::new(socket)
         .parent()
         .context("the socket has no folder")?;
+    // `mushd` must reach the socket in this folder. macOS removes the folder at each restart, so
+    // the helper makes it here. 0.1.3 made it with 0750: also correct a folder that is there.
+    std::fs::create_dir_all(parent)?;
+    let mode = std::fs::metadata(parent)?.permissions().mode();
+    if mode & 0o055 != 0o055 {
+        std::fs::set_permissions(parent, std::fs::Permissions::from_mode(mode | 0o055))?;
+    }
     let d = parent.join("svc");
     std::fs::DirBuilder::new()
         .recursive(true)
@@ -454,4 +461,27 @@ fn svc_folder(socket: &str, daemon: &Path) -> Result<()> {
     chown(&d, Some(m.uid()), Some(m.gid()))?;
     std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o750))?;
     Ok(())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn mushd_can_reach_the_folder_of_the_socket() {
+        let top = std::env::temp_dir().join(format!("mush-svc-{}", std::process::id()));
+        fs::create_dir_all(&top).unwrap();
+        let parent = top.join("run");
+        let socket = parent.join("helper.sock");
+        let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        for _ in 0..2 {
+            svc_folder(socket.to_str().unwrap(), &top).unwrap();
+            assert_eq!(mode(&parent) & 0o055, 0o055);
+            assert_eq!(mode(&parent.join("svc")), 0o750);
+            // The folder that 0.1.3 made.
+            fs::set_permissions(&parent, fs::Permissions::from_mode(0o750)).unwrap();
+        }
+        fs::remove_dir_all(&top).unwrap();
+    }
 }
