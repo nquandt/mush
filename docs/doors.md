@@ -64,7 +64,7 @@ Each machine has its own name, so each machine needs its own passkey. Do steps 2
 
 ## Cloudflare Tunnel and Access
 
-Use this door to open the portal from anywhere, with your own domain. One name, for example `mush.example.com`, goes to two machines or more.
+Use this door to open the portal from anywhere, with your own domain. One name, for example `mush.example.com`, goes to two machines or more. For all steps on Linux machines, with a service that keeps the token safe, see [howto-cloudflare-tunnel.md](howto-cloudflare-tunnel.md).
 
 1. In the Cloudflare dashboard, make a tunnel. Add a public hostname, for example `mush.example.com`, with the service `http://localhost:7120`.
 2. Add a Cloudflare Access application for the same hostname. Allow only your own login. Access keeps strangers away from the page.

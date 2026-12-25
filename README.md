@@ -25,7 +25,9 @@ On Windows, in PowerShell as administrator:
 & ([scriptblock]::Create((irm https://github.com/nquandt/mush/releases/latest/download/install.ps1))) <invite>
 ```
 
-Make the first mesh with `mush init`, and an invite with `mush invite`.
+**On your own computer,** from which you control the machines, use the same command without `<invite>`. It installs only the program, with no services. Then make the first mesh with `mush init`, and an invite with `mush invite`. To get a newer version there, run the command again.
+
+The installer puts `mush` in the PATH for all accounts. Open a new terminal, then type `mush`.
 
 Add `--lite` (Linux, macOS) or `-Lite` (Windows) to install mush-lite. It is a smaller program with no portal, no private names and no mailbox. It is good for servers and small computers. A machine always updates to the same build.
 
@@ -39,6 +41,7 @@ Each mushd serves the portal on `http://localhost:7120`. Sign in with a passkey.
 - [docs/portal-api.md](docs/portal-api.md): the API of the portal.
 - [docs/facts.md](docs/facts.md): the inventory: what each machine tells the mesh about itself.
 - [docs/doors.md](docs/doors.md): open the portal from other computers: mesh names, Cloudflare Tunnel, Tailscale or your own proxy.
+- [docs/howto-reach-a-service.md](docs/howto-reach-a-service.md): use a service of a machine from your computer, for example a network drive.
 - [docs/relay.md](docs/relay.md): run your own relay with a token, and stop the public relays.
 - [docs/services.md](docs/services.md): the service socket, for programs that use the mesh.
 - [docs/mailbox.md](docs/mailbox.md): the optional mailbox in an S3 bucket, for machines that are never online at the same time.
