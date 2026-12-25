@@ -16,10 +16,14 @@ usage() {
 Usage: build-iso.sh --version VERSION [options]
 
   --version VERSION  The mush release to put on the ISO, for example 0.1.3.
-  --hostname NAME    The name of the computer. Default: debian
+  --hostname NAME    The name of the computer. Default: auto = <maker>-<serial number>,
+                     or node-<8 characters> when there is no good serial number.
   --user NAME        The login user, with sudo. Default: owner
-  --invite FILE      A file with an invite. The first boot then joins the mesh.
+  --invite FILE      A file with an invite. The install then needs no person: it starts
+                     after 5 s, asks nothing, and the first boot joins the mesh.
                      Without it, log in and run: sudo mush-setup
+  --ask-password     With --invite: the installer waits for a key and asks for a password.
+                     Default with --invite: no password login. Use "mush shell".
   --out FILE         Output file. Default: ./mush-debian.iso
   --cache DIR        Download folder. Default: ~/.cache/mush-iso
 
@@ -29,10 +33,11 @@ USAGE
 log() { printf '==> %s\n' "$*"; }
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 
-VERSION="" NAME=debian LOGIN=owner INVITE="" OUT=./mush-debian.iso CACHE="$HOME/.cache/mush-iso"
+VERSION="" NAME=auto LOGIN=owner INVITE="" ASK="" OUT=./mush-debian.iso CACHE="$HOME/.cache/mush-iso"
 while [ "$#" -gt 0 ]; do
     case "$1" in
     -h | --help) usage; exit 0 ;;
+    --ask-password) ASK=1; shift; continue ;;
     esac
     [ "$#" -ge 2 ] || die "Option $1 needs a value, or it is unknown."
     case "$1" in
@@ -59,6 +64,14 @@ if [ -n "$INVITE" ]; then
     # The file can have the full output of "mush invite".
     [[ "$(cat "$INVITE")" =~ mush1_[A-Za-z0-9_-]+ ]] || die "No invite in $INVITE."
     TOKEN="${BASH_REMATCH[0]}"
+else
+    ASK=1
+fi
+# No person: start after 5 s, and lock the password ("!" is not a valid hash).
+if [ -n "$ASK" ]; then
+    WAIT=-1 BIOS_WAIT=0 PASSWORD="# The installer asks for the password."
+else
+    WAIT=5 BIOS_WAIT=50 PASSWORD="d-i passwd/user-password-crypted password !"
 fi
 
 mkdir -p "$CACHE/$VERSION"
@@ -90,9 +103,11 @@ mkdir "$WORK/mush"
 cp "$bin" "$WORK/mush/mush"
 cp "$HERE/mush-setup" "$HERE/mush-firstboot.service" "$WORK/mush/"
 echo "MUSH_USER=$LOGIN" >"$WORK/mush/setup.conf"
+# With "auto", the installer uses the name debian, and mush-name changes it at the end.
+[ "$NAME" != auto ] || { cp "$HERE/mush-name" "$WORK/mush/"; NAME=debian; }
 if [ -n "$TOKEN" ]; then
     printf '%s\n' "$TOKEN" >"$WORK/mush/invite"
-    printf 'mush: the join is not complete. See: sudo journalctl -u mush-firstboot\nWith a new invite, run: sudo mush-setup\n\n' >"$WORK/mush/mush.issue"
+    printf 'mush: the join is not complete. It tries again each 30 s. Check the network cable.\nWhen the invite is too old, make a new USB drive.\n\n' >"$WORK/mush/mush.issue"
 else
     printf 'mush: this computer is not in a mesh. Log in and run: sudo mush-setup\n\n' >"$WORK/mush/mush.issue"
 fi
@@ -100,15 +115,19 @@ fi
 # The preseed goes at the end of the installer initrd. The kernel reads both archives.
 xorriso -osirrox on -indev "$CACHE/$iso" -extract /install.amd/initrd.gz "$WORK/initrd.orig.gz" 2>/dev/null ||
     die "The ISO has no /install.amd/initrd.gz."
-sed -e "s/@HOSTNAME@/$NAME/g" -e "s/@USER@/$LOGIN/g" "$HERE/preseed.cfg" >"$WORK/preseed.cfg"
+sed -e "s/@HOSTNAME@/$NAME/g" -e "s/@USER@/$LOGIN/g" -e "s|^@PASSWORD@\$|$PASSWORD|" "$HERE/preseed.cfg" >"$WORK/preseed.cfg"
+# No Wi-Fi in the installer, so it never asks for a wireless network. All Wi-Fi drivers need
+# cfg80211. The installed system does not get this file.
+mkdir -p "$WORK/etc/modprobe.d"
+echo "install cfg80211 /bin/false" >"$WORK/etc/modprobe.d/mush-no-wifi.conf"
 (
     cd "$WORK"
-    { gzip -dc initrd.orig.gz; echo preseed.cfg | cpio -H newc -o --quiet; } | gzip -9 >initrd.new.gz
+    { gzip -dc initrd.orig.gz; printf '%s\n' preseed.cfg etc/modprobe.d/mush-no-wifi.conf | cpio -H newc -o --quiet; } | gzip -9 >initrd.new.gz
 )
 
-# UEFI (GRUB) and legacy BIOS (isolinux). The menu waits for a key: the install erases a disk.
-cat >"$WORK/grub.cfg" <<'GRUB'
-set timeout=-1
+# UEFI (GRUB) and legacy BIOS (isolinux). With --invite, the install starts after 5 s.
+cat >"$WORK/grub.cfg" <<GRUB
+set timeout=$WAIT
 set default=0
 menuentry "Install Debian and mush: ERASE the internal disk" {
     linux /install.amd/vmlinuz auto=true priority=high file=/preseed.cfg vga=788 --- quiet
@@ -118,10 +137,10 @@ menuentry "Power off" {
     halt
 }
 GRUB
-cat >"$WORK/isolinux.cfg" <<'ISOLINUX'
+cat >"$WORK/isolinux.cfg" <<ISOLINUX
 default mush
 prompt 1
-timeout 0
+timeout $BIOS_WAIT
 say Press Enter to install Debian and mush. This ERASES the internal disk.
 label mush
     kernel /install.amd/vmlinuz

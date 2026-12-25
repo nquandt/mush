@@ -1,0 +1,32 @@
+#!/bin/sh
+# mush-name <root>: gives the installed system in <root> its host name. The installer runs it.
+# It uses the same rule as the node ISO of Drover:
+#   <maker>-<serial number>                for example lenovo-mj0abcde
+#   node-<8 characters of the machine-id>  when there is no good serial number
+set -eu
+root=${1%/}
+dmi=${MUSH_DMI_DIR:-/sys/class/dmi/id}
+
+low() { tr 'A-Z' 'a-z'; }
+serial=$(cat "$dmi/product_serial" 2>/dev/null | sed 's/^ *//; s/ *$//' | low)
+case "$serial" in
+"to be filled by o.e.m." | "default string" | "system serial number" | "not specified" | \
+    "not applicable" | "none" | "123456789" | "0123456789") serial= ;;
+esac
+serial=$(printf '%s' "$serial" | tr -cd 'a-z0-9' | cut -c1-24)
+maker=$(cat "$dmi/sys_vendor" 2>/dev/null | low | sed 's/^ *//; s/ .*//' | tr -cd 'a-z0-9' | cut -c1-12)
+
+if [ "${#serial}" -ge 4 ]; then
+    name=${maker:-node}-$serial
+else
+    name=node-$(cut -c1-8 "$root/etc/machine-id")
+fi
+[ "$name" != node- ] || { echo "mush-name: no serial number and no machine-id" >&2; exit 1; }
+
+echo "$name" >"$root/etc/hostname"
+# sudo must find the new name.
+sed '/^127\.0\.1\.1[[:space:]]/d' "$root/etc/hosts" >"$root/etc/hosts.new"
+printf '127.0.1.1\t%s\n' "$name" >>"$root/etc/hosts.new"
+cat "$root/etc/hosts.new" >"$root/etc/hosts"
+rm -f "$root/etc/hosts.new"
+echo "mush-name: $name"
