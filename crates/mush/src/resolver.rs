@@ -54,22 +54,7 @@ mod imp {
         if old.suffix == w.suffix && old != &Wanted::default() {
             return Ok(());
         }
-        let mut script = String::from(
-            "$ErrorActionPreference='Stop'; \
-             Get-DnsClientNrptRule | Where-Object { $_.Comment -eq 'mush' } | \
-             ForEach-Object { Remove-DnsClientNrptRule -Name $_.Name -Force }; ",
-        );
-        if let Some(s) = &w.suffix {
-            script.push_str(&format!(
-                "Add-DnsClientNrptRule -Namespace '.{s}' -NameServers '{}' -Comment 'mush' | Out-Null; ",
-                dns::ADDRESS
-            ));
-        }
-        script.push_str("Clear-DnsClientCache");
-        crate::install::run(
-            "powershell.exe",
-            &["-NoProfile", "-NonInteractive", "-Command", &script],
-        )?;
+        mush_platform::nrpt::set(w.suffix.as_deref(), dns::ADDRESS)?;
         Ok(())
     }
 }

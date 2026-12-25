@@ -15,4 +15,21 @@ fn main() {
         )
         .expect("cannot write web/dist/index.html");
     }
+    #[cfg(windows)]
+    properties();
+}
+
+/// What Windows shows in the properties of `mush.exe`. The version comes from Cargo.
+#[cfg(windows)]
+fn properties() {
+    println!("cargo:rerun-if-changed=build.rs");
+    winresource::WindowsResource::new()
+        .set("ProductName", "mush")
+        .set("FileDescription", "mush: manage the computers that you own")
+        .set("CompanyName", "mush project")
+        .set("OriginalFilename", "mush.exe")
+        .set("InternalName", "mush")
+        .set("Comments", "https://github.com/nquandt/mush")
+        .compile()
+        .expect("cannot add the properties to mush.exe");
 }

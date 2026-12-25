@@ -6,6 +6,10 @@ mod unix;
 #[cfg(unix)]
 use unix as system;
 #[cfg(windows)]
+pub mod nrpt;
+#[cfg(windows)]
+pub mod search_path;
+#[cfg(windows)]
 pub mod service;
 #[cfg(windows)]
 mod windows;

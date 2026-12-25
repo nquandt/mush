@@ -159,17 +159,18 @@ enum Command {
     /// Passkeys of browsers that use the portal as a control device
     #[command(subcommand)]
     Passkey(Passkey),
-    /// Make this computer a machine: the services, and the join with an invite. As administrator
+    /// Install mush on this computer, in the PATH. With an invite, the computer also becomes a machine. As administrator
     Install {
-        invite: String,
+        /// With no invite, mush installs only the program. Use this on a computer of the owner
+        invite: Option<String>,
         /// The name of this machine. The default is the name of the computer
-        #[arg(long, value_parser = name)]
+        #[arg(long, value_parser = name, requires = "invite")]
         name: Option<String>,
         /// The account for sessions with no account name. The default is the person who runs the installer
-        #[arg(long, conflicts_with = "no_user")]
+        #[arg(long, conflicts_with = "no_user", requires = "invite")]
         user: Option<String>,
         /// No default account: each session must name one, and needs the right `root`
-        #[arg(long)]
+        #[arg(long, requires = "invite")]
         no_user: bool,
     },
     /// Remove the services and the data of this machine. As administrator

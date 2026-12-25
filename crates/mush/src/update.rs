@@ -311,7 +311,7 @@ impl HelperFiles {
     }
 }
 
-fn old(bin: &Path) -> PathBuf {
+pub(crate) fn old(bin: &Path) -> PathBuf {
     bin.with_file_name(format!("mush.old{}", std::env::consts::EXE_SUFFIX))
 }
 

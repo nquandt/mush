@@ -417,8 +417,10 @@ Each file operation is a typed message. mush never sends a script to a machine t
 curl -fsSL https://github.com/nquandt/mush/releases/latest/download/install.sh | sudo sh -s -- mush1_4kQ9...
 
 # Windows, in PowerShell as administrator
-$env:MUSH_INVITE='mush1_4kQ9...'; irm https://github.com/nquandt/mush/releases/latest/download/install.ps1 | iex
+& ([scriptblock]::Create((irm https://github.com/nquandt/mush/releases/latest/download/install.ps1))) mush1_4kQ9...
 ```
+
+Without an invite, the same commands install only the program, with no services and no join. This is for a computer of the owner. The updater does not update it, so the owner runs the command again.
 
 The invite contains the mesh ID, the invite key, and the dial IDs of members. It is 136 to 200 characters. It does not contain the root public key, because the mesh ID is the hash of the genesis, and the genesis contains that key.
 
@@ -426,8 +428,8 @@ If no machine is online, `mush invite` accepts the new machine itself. Keep its 
 
 ### 6.2 What occurs on the new machine
 
-1. The script selects the file for the system and the CPU, and checks its signature and hash.
-2. The installer makes the account, the folders and the two services. On Windows, it also adds an inbound firewall rule for `mushd`. Without the rule, Windows can refuse a connection from the same LAN.
+1. The script selects the file for the system and the CPU, and checks its SHA-256 sum. This finds a damaged download. It does not protect from a changed release page, because the sum and the script come from the same page. The first install trusts HTTPS and GitHub. Later updates check two signatures (section 8).
+2. The installer puts `mush` in the PATH: a link in `/usr/local/bin` on Linux and macOS, and the PATH of all accounts on Windows. It makes the account, the folders and the two services. On Windows, it also adds an inbound firewall rule for `mushd`, only for UDP. Without the rule, Windows can refuse a connection from the same LAN.
 3. `mushd` makes the machine key. The key never leaves the machine.
 4. `mushd` signs a `machine.join` statement with the invite key and the machine key.
 5. `mushd` dials a member from the invite. If no member is online, it tries again until the invite ends.

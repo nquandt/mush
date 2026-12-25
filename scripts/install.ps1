@@ -1,10 +1,11 @@
-# Installs mush on Windows, and adds this computer to a mesh. Run it in PowerShell as administrator:
+# Installs mush on Windows, and puts it in the PATH. With an invite, it also adds this computer to a mesh. Run it in PowerShell as administrator:
 #
-#   & ([scriptblock]::Create((irm https://github.com/nquandt/mush/releases/latest/download/install.ps1))) <invite> [-Lite] [-Name NAME] [-User USER]
+#   & ([scriptblock]::Create((irm https://github.com/nquandt/mush/releases/latest/download/install.ps1))) [<invite>] [-Lite] [-Name NAME] [-User USER]
 #
 # -Lite installs mush-lite: no portal, no private names and no mailbox.
+# Without an invite, the script installs only the program. Use this on a computer of the owner.
 param(
-    [Parameter(Mandatory = $true, Position = 0)][string]$Invite,
+    [Parameter(Position = 0)][string]$Invite,
     [string]$Name,
     [string]$User,
     [switch]$Lite
@@ -46,11 +47,15 @@ try {
     $have = (Get-FileHash -Algorithm SHA256 $exe).Hash.ToLower()
     if (-not $want -or $want -ne $have) { throw 'The download is damaged.' }
 
-    $arguments = @('install', $Invite)
+    $arguments = @('install')
+    if ($Invite) { $arguments += $Invite }
     if ($Name) { $arguments += @('--name', $Name) }
     if ($User) { $arguments += @('--user', $User) }
     & $exe @arguments
     if ($LASTEXITCODE -ne 0) { throw "mush install stopped with code $LASTEXITCODE." }
+    # New terminals read the PATH from Windows. This terminal needs the change too.
+    $folder = Join-Path $env:ProgramFiles 'mush'
+    if (($env:Path -split ';') -notcontains $folder) { $env:Path += ";$folder" }
 }
 finally {
     Remove-Item -LiteralPath (Join-Path $dir 'mush.exe') -ErrorAction SilentlyContinue

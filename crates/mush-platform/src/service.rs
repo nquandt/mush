@@ -9,11 +9,12 @@ use windows_sys::Win32::System::Services::{
     ChangeServiceConfig2W, CloseServiceHandle, ControlService, CreateServiceW, DeleteService,
     OpenSCManagerW, OpenServiceW, QueryServiceStatus, RegisterServiceCtrlHandlerExW, SC_ACTION,
     SC_ACTION_RESTART, SC_HANDLE, SC_MANAGER_ALL_ACCESS, SERVICE_ACCEPT_SHUTDOWN,
-    SERVICE_ACCEPT_STOP, SERVICE_ALL_ACCESS, SERVICE_AUTO_START, SERVICE_CONFIG_FAILURE_ACTIONS,
-    SERVICE_CONTROL_INTERROGATE, SERVICE_CONTROL_SHUTDOWN, SERVICE_CONTROL_STOP,
-    SERVICE_ERROR_NORMAL, SERVICE_FAILURE_ACTIONSW, SERVICE_RUNNING, SERVICE_START_PENDING,
-    SERVICE_STATUS, SERVICE_STATUS_HANDLE, SERVICE_STOP_PENDING, SERVICE_STOPPED,
-    SERVICE_TABLE_ENTRYW, SERVICE_WIN32_OWN_PROCESS, StartServiceCtrlDispatcherW, StartServiceW,
+    SERVICE_ACCEPT_STOP, SERVICE_ALL_ACCESS, SERVICE_AUTO_START, SERVICE_CONFIG_DESCRIPTION,
+    SERVICE_CONFIG_FAILURE_ACTIONS, SERVICE_CONTROL_INTERROGATE, SERVICE_CONTROL_SHUTDOWN,
+    SERVICE_CONTROL_STOP, SERVICE_DESCRIPTIONW, SERVICE_ERROR_NORMAL, SERVICE_FAILURE_ACTIONSW,
+    SERVICE_RUNNING, SERVICE_START_PENDING, SERVICE_STATUS, SERVICE_STATUS_HANDLE,
+    SERVICE_STOP_PENDING, SERVICE_STOPPED, SERVICE_TABLE_ENTRYW, SERVICE_WIN32_OWN_PROCESS,
+    StartServiceCtrlDispatcherW, StartServiceW,
 };
 
 fn wide(s: &str) -> Vec<u16> {
@@ -160,6 +161,8 @@ fn open(name: &str) -> io::Result<Option<Handle>> {
 pub struct Service<'a> {
     pub name: &'a str,
     pub display: &'a str,
+    /// What the service does, for the list of services.
+    pub description: &'a str,
     pub command_line: &'a str,
     /// For example `NT AUTHORITY\LocalService`. `None` is LocalSystem.
     pub account: Option<&'a str>,
@@ -203,6 +206,18 @@ pub fn install(s: &Service) -> io::Result<()> {
         return Err(io::Error::last_os_error());
     }
     let h = Handle(h);
+    let mut text = wide(s.description);
+    let description = SERVICE_DESCRIPTIONW {
+        lpDescription: text.as_mut_ptr(),
+    };
+    // SAFETY: `description` and its text are valid for the call.
+    check(unsafe {
+        ChangeServiceConfig2W(
+            h.0,
+            SERVICE_CONFIG_DESCRIPTION,
+            (&raw const description).cast(),
+        )
+    })?;
     let mut actions = [
         SC_ACTION {
             Type: SC_ACTION_RESTART,

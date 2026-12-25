@@ -89,7 +89,8 @@ fn works(program: &str, args: &[&str]) -> bool {
 }
 
 pub struct Options {
-    pub invite: String,
+    /// With no invite, only the program is installed.
+    pub invite: Option<String>,
     pub name: Option<String>,
     /// The account for sessions with no account name.
     pub user: Option<String>,
@@ -123,8 +124,11 @@ pub async fn install(p: &Place, o: Options) -> Result<()> {
             "run the command with sudo"
         });
     }
-    let token = InviteToken::parse(&o.invite)?;
     let l = layout();
+    let Some(invite) = o.invite else {
+        return install_program(&l);
+    };
+    let token = InviteToken::parse(&invite)?;
     if l.machine.join("roster").exists() {
         bail!(
             "mush is already installed on this computer. To install it again, run `mush uninstall` first"
@@ -136,6 +140,7 @@ pub async fn install(p: &Place, o: Options) -> Result<()> {
         o.user.or_else(installer_account)
     };
     copy_binary(&l)?;
+    let ready = add_to_path(&l);
     make_account()?;
     make_folders(&l)?;
     {
@@ -162,6 +167,32 @@ pub async fn install(p: &Place, o: Options) -> Result<()> {
     } else {
         println!("The services run. Remove them with `sudo mush uninstall`.");
     }
+    // The machine works with no PATH, so this is only a warning.
+    if let Err(e) = ready {
+        eprintln!("`mush` is not in the PATH: {e:#}");
+    }
+    Ok(())
+}
+
+/// Installs no services and joins no mesh. The computer of an owner needs only the program.
+fn install_program(l: &Layout) -> Result<()> {
+    if l.machine.join("roster").exists() {
+        // The updater installs only versions that the owner approved. Do not replace its program.
+        add_to_path(l)?;
+        println!("This computer is already a machine. Its program did not change.");
+    } else {
+        copy_binary(l)?;
+        add_to_path(l)?;
+        println!(
+            "mush {} is in {}.",
+            env!("CARGO_PKG_VERSION"),
+            l.bin.display()
+        );
+        println!(
+            "This computer is not a machine of a mesh. For that, use `mush install <invite>`."
+        );
+    }
+    println!("Open a new terminal, then type `mush`.");
     Ok(())
 }
 
@@ -201,6 +232,12 @@ pub fn uninstall(keep_data: bool) -> Result<()> {
         && fs::symlink_metadata(link).is_ok_and(|m| m.file_type().is_symlink())
     {
         fs::remove_file(link)?;
+    }
+    #[cfg(windows)]
+    if let Some(dir) = l.bin.parent()
+        && let Err(e) = mush_platform::search_path::remove(dir)
+    {
+        eprintln!("The folder {} stays in the PATH: {e}", dir.display());
     }
     let me = std::env::current_exe()
         .ok()
@@ -246,20 +283,43 @@ fn copy_binary(l: &Layout) -> Result<()> {
     if fs::canonicalize(&me).ok() != fs::canonicalize(&l.bin).ok() {
         let new = l.bin.with_extension("new");
         fs::copy(&me, &new).with_context(|| format!("cannot write {}", new.display()))?;
-        fs::rename(&new, &l.bin)?;
+        // Windows cannot replace a program that runs, but it can give it a new name.
+        if cfg!(windows) && l.bin.exists() {
+            let old = crate::update::old(&l.bin);
+            let _ = fs::remove_file(&old);
+            fs::rename(&l.bin, &old)?;
+            if let Err(e) = fs::rename(&new, &l.bin) {
+                fs::rename(&old, &l.bin)?;
+                return Err(e.into());
+            }
+            // This fails while the old program runs. The next installation removes it.
+            let _ = fs::remove_file(&old);
+        } else {
+            fs::rename(&new, &l.bin)?;
+        }
     }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(&l.bin, fs::Permissions::from_mode(0o755))?;
-        if let Some(link) = &l.link {
-            if let Some(d) = link.parent() {
-                fs::create_dir_all(d)?;
-            }
-            let _ = fs::remove_file(link);
-            std::os::unix::fs::symlink(&l.bin, link)?;
-        }
     }
+    Ok(())
+}
+
+/// A person can then type `mush`. Linux and macOS use a link in `/usr/local/bin`.
+fn add_to_path(l: &Layout) -> Result<()> {
+    #[cfg(unix)]
+    if let Some(link) = &l.link {
+        if let Some(d) = link.parent() {
+            fs::create_dir_all(d)?;
+        }
+        let _ = fs::remove_file(link);
+        std::os::unix::fs::symlink(&l.bin, link)
+            .with_context(|| format!("cannot make the link {}", link.display()))?;
+    }
+    #[cfg(windows)]
+    mush_platform::search_path::add(l.bin.parent().context("a wrong path")?)
+        .context("cannot change the PATH")?;
     Ok(())
 }
 
@@ -651,6 +711,7 @@ fn services(l: &Layout) -> Result<()> {
     install(&Service {
         name: SERVICES[1],
         display: "mush helper",
+        description: "Starts the sessions that the owner of the mesh asks for, and installs the updates that the owner approved. Remove it with: mush uninstall",
         command_line: &helper,
         account: None,
         depends: &[],
@@ -658,6 +719,7 @@ fn services(l: &Layout) -> Result<()> {
     install(&Service {
         name: SERVICES[0],
         display: "mushd",
+        description: "Connects this computer to the mesh of its owner. Remove it with: mush uninstall",
         command_line: &daemon,
         account: Some(r"NT AUTHORITY\LocalService"),
         depends: &[SERVICES[1]],
@@ -676,7 +738,8 @@ fn remove_services() -> Result<()> {
     Ok(())
 }
 
-/// Windows can refuse a connection from the same LAN without a rule.
+/// Windows can refuse a connection from the same LAN without a rule. The mesh uses QUIC, so
+/// UDP is sufficient. The portal is on 127.0.0.1 and needs no rule.
 #[cfg(windows)]
 fn firewall(l: &Layout, add: bool) -> Result<()> {
     let program = format!("program={}", l.bin.display());
@@ -694,6 +757,7 @@ fn firewall(l: &Layout, add: bool) -> Result<()> {
                 "name=mushd",
                 "dir=in",
                 "action=allow",
+                "protocol=udp",
                 &program,
                 "enable=yes",
                 "profile=any",

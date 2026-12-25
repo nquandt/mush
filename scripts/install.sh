@@ -1,9 +1,9 @@
 #!/bin/sh
-# Installs mush on Linux or macOS, and adds this computer to a mesh.
+# Installs mush on Linux or macOS, and puts it in the PATH. With an invite, it also adds this computer to a mesh.
 #
-#   curl -fsSL https://github.com/nquandt/mush/releases/latest/download/install.sh | sudo sh -s -- <invite> [--lite] [--name NAME] [--user USER]
+#   curl -fsSL https://github.com/nquandt/mush/releases/latest/download/install.sh | sudo sh -s -- [<invite>] [--lite] [--name NAME] [--user USER]
 #
-# --lite installs mush-lite: no portal, no private names and no mailbox. The other arguments go to `mush install`. Without an invite, the script only installs the program.
+# --lite installs mush-lite: no portal, no private names and no mailbox. The other arguments go to `mush install`. Without an invite, the script installs only the program. Use this on a computer of the owner.
 set -eu
 
 URL=${MUSH_URL:-https://github.com/nquandt/mush/releases}
@@ -62,12 +62,6 @@ else
 fi
 [ -n "$want" ] && [ "$want" = "$have" ] || fail "the download is damaged"
 chmod 755 "$tmp/mush"
-
-if [ $# -eq 0 ]; then
-    echo "No invite: the program is in $tmp/mush only."
-    echo "Run again with an invite: sh -s -- <invite>"
-    exit 0
-fi
 
 if [ "$(id -u)" -eq 0 ]; then
     "$tmp/mush" install "$@"
