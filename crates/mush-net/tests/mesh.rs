@@ -595,3 +595,12 @@ async fn each_machine_knows_the_facts_of_all() {
     .await;
     c.0.close().await;
 }
+
+/// `mush ui --lan` and `mushd --lan` stop when one background task ends.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_work_does_not_end_with_no_relays() {
+    let w = World::new("no-relays");
+    let (_node, tasks) = w.start("laptop").await;
+    let end = tokio::time::timeout(Duration::from_secs(1), tasks.run()).await;
+    assert!(end.is_err(), "a background task ended: {end:?}");
+}

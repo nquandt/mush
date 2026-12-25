@@ -1443,15 +1443,15 @@ impl Node {
         t.0.spawn(self.clone().tell_presence());
         t.0.spawn(self.clone().keep_meeting());
         t.0.spawn(self.clone().quiet_relays());
-        t.0.spawn(self.clone().keep_relays());
+        // `Tasks::run` stops when a task ends. With no relays, this task has no work.
+        if matches!(self.0.net, Net::Internet) {
+            t.0.spawn(self.clone().keep_relays());
+        }
         t
     }
 
     /// Uses the relays of the settings, and changes them when the settings change.
     async fn keep_relays(self) {
-        if !matches!(self.0.net, Net::Internet) {
-            return;
-        }
         loop {
             let changed = self.changed();
             self.sync_relays().await;
