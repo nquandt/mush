@@ -1,6 +1,6 @@
 //! The portal pages come from `web/dist`. Without them, the program gets a short page that
 //! tells how to make them, so `cargo build` works without Node.js.
-use std::path::Path;
+use std::{fmt::Write, path::Path};
 
 fn main() {
     let dist = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/dist");
@@ -15,8 +15,41 @@ fn main() {
         )
         .expect("cannot write web/dist/index.html");
     }
+    docs();
     #[cfg(windows)]
     properties();
+}
+
+/// `DOCS` for src/docs.rs: the pages in docs/index.json, with their text.
+fn docs() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let index = root.join("docs/index.json");
+    println!("cargo:rerun-if-changed={}", index.display());
+    let index = std::fs::read(&index).expect("cannot read docs/index.json");
+    let pages: Vec<serde_json::Value> =
+        serde_json::from_slice(&index).expect("docs/index.json is not good");
+    let mut out = String::from("static DOCS: &[Doc] = &[\n");
+    for p in &pages {
+        let get = |k: &str| {
+            p[k].as_str()
+                .expect("a page has no id, title, about or file")
+        };
+        let file = root.join(get("file"));
+        println!("cargo:rerun-if-changed={}", file.display());
+        let text = std::fs::read_to_string(&file).expect("cannot read a page of docs/index.json");
+        writeln!(
+            out,
+            "Doc {{ id: {:?}, title: {:?}, about: {:?}, text: {:?} }},",
+            get("id"),
+            get("title"),
+            get("about"),
+            text.replace("\r\n", "\n")
+        )
+        .expect("cannot write to a string");
+    }
+    out += "];\n";
+    let to = std::env::var("OUT_DIR").expect("Cargo sets OUT_DIR");
+    std::fs::write(Path::new(&to).join("docs.rs"), out).expect("cannot write docs.rs");
 }
 
 /// What Windows shows in the properties of `mush.exe`. The version comes from Cargo.

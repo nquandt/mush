@@ -124,6 +124,7 @@ export function SignIn({ hello }: { hello: Hello }) {
         )}
 
         {error && <p role="alert" className="error-text">{error}</p>}
+        <p className="muted-p"><a href="#/docs/doors">Help: the doors and the passkeys</a></p>
       </div>
     </div>
   );

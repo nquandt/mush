@@ -1,0 +1,13 @@
+[
+  { "file": "README.md", "id": "readme", "title": "Install mush", "group": "Start", "about": "What mush is, and the install commands" },
+  { "file": "docs/using-mush.md", "id": "using-mush", "title": "Use mush", "group": "Start", "about": "mush and mushd, the ways to connect, the rights and the protection" },
+  { "file": "docs/agents.md", "id": "agents", "title": "Agents and scripts", "group": "Start", "about": "Use mush with no person at the keyboard: exit codes, input, errors and cautions" },
+  { "file": "docs/howto-reach-a-service.md", "id": "howto-reach-a-service", "title": "Reach a service", "group": "How to", "about": "Use a TCP service of a machine from your computer, for example a network drive" },
+  { "file": "docs/doors.md", "id": "doors", "title": "Doors to the portal", "group": "How to", "about": "Open the portal from other computers" },
+  { "file": "docs/howto-cloudflare-tunnel.md", "id": "howto-cloudflare-tunnel", "title": "Cloudflare Tunnel", "group": "How to", "about": "One public address for the portal on two machines" },
+  { "file": "docs/relay.md", "id": "relay", "title": "A private relay", "group": "How to", "about": "Run your own relay with a token" },
+  { "file": "docs/mailbox.md", "id": "mailbox", "title": "The mailbox", "group": "How to", "about": "An S3 bucket for machines that are never online at the same time" },
+  { "file": "docs/facts.md", "id": "facts", "title": "Facts", "group": "Reference", "about": "What each machine tells the mesh about itself" },
+  { "file": "docs/services.md", "id": "services", "title": "The service socket", "group": "Reference", "about": "Streams between programs on two machines" },
+  { "file": "docs/portal-api.md", "id": "portal-api", "title": "The portal API", "group": "Reference", "about": "The HTTP calls of the portal" }
+]

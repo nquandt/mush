@@ -1,6 +1,6 @@
-import { Suspense, useEffect, useState } from 'react';
+import { Suspense, lazy, useEffect, useState } from 'react';
 import {
-  ArrowLeftRight, FolderOpen, KeyRound, Menu, Monitor, Moon, Package, Server, Sun, Terminal as TermIcon, X,
+  ArrowLeftRight, BookOpen, FolderOpen, KeyRound, Menu, Monitor, Moon, Package, Server, Sun, Terminal as TermIcon, X,
 } from 'lucide-react';
 import { useStore } from './store';
 import { go, useNarrow, useRoute, useTheme, type Route, type ThemeChoice } from './util';
@@ -14,6 +14,9 @@ import { ReleasesPage } from './pages/Releases';
 import { SignIn } from './components/SignIn';
 import { forget, grant, passkeyHello } from './passkey';
 
+// The documents load only when a person opens them.
+const DocsPage = lazy(() => import('./pages/Docs'));
+
 const NAV = [
   { id: 'machines', label: 'Machines', icon: Server, href: '#/machines' },
   { id: 'files', label: 'Files', icon: FolderOpen, href: '#/files' },
@@ -21,10 +24,11 @@ const NAV = [
   { id: 'run', label: 'Run', icon: TermIcon, href: '#/run' },
   { id: 'trust', label: 'Trust', icon: KeyRound, href: '#/trust' },
   { id: 'releases', label: 'Releases', icon: Package, href: '#/releases' },
+  { id: 'docs', label: 'Documents', icon: BookOpen, href: '#/docs' },
 ] as const;
 
 const TITLES: Record<Route['page'], string> = {
-  machines: 'Machines', machine: 'Machine', files: 'Files', transfer: 'Transfer', run: 'Run', trust: 'Trust', releases: 'Releases',
+  machines: 'Machines', machine: 'Machine', files: 'Files', transfer: 'Transfer', run: 'Run', trust: 'Trust', releases: 'Releases', docs: 'Documents',
 };
 
 function activeNav(r: Route) {
@@ -94,6 +98,7 @@ function Page({ route }: { route: Route }) {
     case 'run': return <RunPage route={route} />;
     case 'trust': return <TrustPage />;
     case 'releases': return <ReleasesPage />;
+    case 'docs': return <DocsPage route={route} />;
     default: return <MachinesPage />;
   }
 }
@@ -135,6 +140,15 @@ export default function App() {
   }, [route.page]);
 
   const hello = passkeyHello();
+  // The documents are public, and they help a person who cannot sign in.
+  if (route.page === 'docs' && (unauthorized || (hello && !grant()))) {
+    return (
+      <main className="main">
+        <a className="back" href="#/machines">Back to the sign-in</a>
+        <Suspense fallback={null}><DocsPage route={route} /></Suspense>
+      </main>
+    );
+  }
   if (hello && (unauthorized || !grant())) return <SignIn hello={hello} />;
   if (unauthorized) return <Unauthorized />;
 
@@ -160,7 +174,7 @@ export default function App() {
               <Identity />
             </div>
           ) : (
-            <Page route={route} />
+            <Suspense fallback={null}><Page route={route} /></Suspense>
           )}
         </main>
         <Toasts />

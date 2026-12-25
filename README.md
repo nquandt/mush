@@ -37,7 +37,10 @@ Each mushd serves the portal on `http://localhost:7120`. Sign in with a passkey.
 
 ## Documents
 
+The documents are also in the program: use `mush docs`, or **Documents** in the portal. They always agree with your version.
+
 - [docs/using-mush.md](docs/using-mush.md): **read this first.** What to install on each computer, the ways to connect, and how to protect the mesh.
+- [docs/agents.md](docs/agents.md): mush for AI agents and scripts. In the program: `mush docs agents`.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): the design, the security rules and the build order.
 - [docs/portal-api.md](docs/portal-api.md): the API of the portal.
 - [docs/facts.md](docs/facts.md): the inventory: what each machine tells the mesh about itself.
@@ -54,6 +57,8 @@ cd web && npm ci && npm run build && cd ..
 cargo build --release -p mush                         # mush-full
 cargo build --release -p mush --no-default-features   # mush-lite
 ```
+
+`docs/index.json` lists the documents that go in the program. `npm run site` in `web` makes the same pages as a web site.
 
 ## License
 

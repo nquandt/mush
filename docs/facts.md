@@ -8,7 +8,7 @@ Each machine tells the mesh what it is: its system, its CPU, its memory, its dis
 
 | Field | Example |
 |---|---|
-| `host` | The name that the system gives itself, for example `DESKTOP-8798Q0B`. The name in the mesh can be different. |
+| `host` | The name that the system gives itself, for example `DESKTOP-1A2B3C4`. The name in the mesh can be different. |
 | `system`, `kernel`, `arch` | `Ubuntu 24.04.1 LTS`, `6.8.0`, `x86_64` |
 | `cpu`, `cores`, `threads` | `AMD Ryzen 5 3600 6-Core Processor`, 6, 12 |
 | `memory`, `memory_used`, `swap`, `swap_used` | Bytes |

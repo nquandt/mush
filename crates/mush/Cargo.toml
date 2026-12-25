@@ -18,6 +18,10 @@ names = ["dep:rcgen", "dep:tokio-rustls", "dep:time", "dep:x509-parser"]
 # The optional mailbox in an S3 bucket.
 mailbox = []
 
+[build-dependencies]
+# Reads docs/index.json for `mush docs`.
+serde_json = "1"
+
 [target.'cfg(windows)'.build-dependencies]
 # The product name and the version in the properties of mush.exe.
 winresource = { version = "0.1", default-features = false }

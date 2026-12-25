@@ -1,0 +1,32 @@
+# Publishes the documents as a web site (GitHub Pages). It starts only by hand.
+# One time before the first run: Settings > Pages > Source > "GitHub Actions".
+name: pages
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  site:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - working-directory: web
+        run: npm ci && npm run site
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: web/site
+      - id: deploy
+        uses: actions/deploy-pages@v5

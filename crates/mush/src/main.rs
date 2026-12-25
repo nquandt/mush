@@ -8,6 +8,7 @@ mod certs;
 mod control;
 #[cfg(feature = "names")]
 mod dns;
+mod docs;
 #[cfg(all(feature = "portal", feature = "names"))]
 mod door;
 mod facts;
@@ -36,7 +37,12 @@ use mush_ops::What;
 use std::{path::PathBuf, process::ExitCode};
 
 #[derive(Parser)]
-#[command(name = "mush", version, about = "Manage the computers that you own.")]
+#[command(
+    name = "mush",
+    version,
+    about = "Manage the computers that you own.",
+    after_help = "The documents are in this program: `mush docs`. For agents and scripts: `mush docs agents`."
+)]
 struct Cli {
     #[command(flatten)]
     place: Place,
@@ -59,6 +65,17 @@ struct Place {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Read the documents of this version. For agents and scripts, start with `mush docs agents`
+    Docs {
+        /// The page. With no page, mush lists the pages
+        page: Option<String>,
+        /// Find the sections that contain all the words
+        #[arg(long, num_args = 1.., conflicts_with = "page")]
+        search: Vec<String>,
+        /// Print all pages
+        #[arg(long, conflicts_with_all = ["page", "search"])]
+        all: bool,
+    },
     /// Make a new mesh. This device gets all rights
     Init {
         /// The name of the mesh
@@ -429,6 +446,10 @@ fn start() -> Result<i32> {
     let cli = Cli::parse_from(args);
     if matches!(cli.command, Command::Worker) {
         mush_ops::worker::run()?;
+        return Ok(0);
+    }
+    if let Command::Docs { page, search, all } = &cli.command {
+        print!("{}", docs::show(page.as_deref(), search, *all)?);
         return Ok(0);
     }
     #[cfg(windows)]
