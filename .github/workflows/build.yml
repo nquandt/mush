@@ -81,6 +81,12 @@ jobs:
         with:
           name: ${{ matrix.name }}
           path: out/
+      # After the upload, so the programs are there if this step finds a fault.
+      - name: Install it, use it and remove it
+        if: ${{ !matrix.cross }}
+        shell: bash
+        timeout-minutes: 10
+        run: bash scripts/test-install.sh out/${{ matrix.name }}
 
   all:
     needs: build
