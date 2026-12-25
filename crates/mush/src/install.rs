@@ -202,6 +202,10 @@ pub fn uninstall(keep_data: bool) -> Result<()> {
     }
     let l = layout();
     remove_services()?;
+    #[cfg(feature = "names")]
+    if let Err(e) = crate::resolver::clear() {
+        eprintln!("The DNS setting for the names of the mesh stays: {e:#}");
+    }
     #[cfg(all(feature = "portal", feature = "names"))]
     crate::door::clear();
     firewall(&l, false)?;

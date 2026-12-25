@@ -46,6 +46,12 @@ pub fn apply(old: &Wanted, w: &Wanted) -> Result<()> {
     imp::apply(old, w)
 }
 
+/// Removes the DNS settings of mush from the system, for `mush uninstall`. macOS removes the
+/// loopback aliases itself at the next restart.
+pub fn clear() -> Result<()> {
+    apply(&Wanted::default(), &Wanted::default())
+}
+
 #[cfg(windows)]
 mod imp {
     use super::*;

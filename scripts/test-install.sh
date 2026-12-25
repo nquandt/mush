@@ -24,6 +24,19 @@ case $(uname -s) in
         in_path() { [ -x /usr/local/bin/mush ]; }
         ;;
 esac
+# The mesh of this test is temporary, so its logs have no secret of a person.
+logs() {
+    [ $? -ne 0 ] || return 0
+    echo "== logs"
+    if $windows; then tail -n 40 /c/ProgramData/mush/*/log
+    elif [ "$(uname -s)" = Darwin ]; then
+        sudo tail -n 60 /Library/Logs/mush/helper.log /Library/Logs/mush/mushd.log
+        sudo launchctl print system/dev.mush.helper | awk '/state|last exit|runs|pid/'
+        ls -la /var/run/mush /usr/local/lib/mush
+        ls -t ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports | head
+    else sudo journalctl -n 60 --no-pager -u mushd -u mush-helper; fi
+}
+trap logs EXIT
 step() { echo "== $*"; }
 fail() { echo "FAILED: $*" >&2; exit 1; }
 # Tries a command each 3 s, for a time in seconds.
