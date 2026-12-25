@@ -2,20 +2,7 @@
 
 This guide opens a TCP service of a machine on your own computer. Examples are a network drive, a database, a web page or RDP. There are two ways.
 
-## Does this computer need to be a machine?
-
-Usually not. A computer can have two roles, and each role has its own key:
-
-- A **control device** has the `mush` program and a control key. It gives orders to the machines.
-- A **machine** also runs the services `mushd` and `mush-helper`. The control devices can manage it, and it can use the names of the mesh.
-
-| What you want | Role | What to use |
-|---|---|---|
-| Control the machines | Control device | `mush` |
-| Use a service when you need it | Control device | `mush forward` |
-| Use a service all the time, by name | Machine | Names and an `allow` rule |
-
-**CAUTION: Think before you make your control computer a machine.** Each control device with the right `root` can then open a root session on it. That session can read the control key of the computer.
+**Your computer usually does not need to be a machine.** For way 1, it needs only the program `mush` and a control key. For way 2, it must run `mushd`. [using-mush.md](using-mush.md) helps you to select, and it has an important caution for control devices.
 
 ## Way 1: `mush forward`
 
@@ -32,7 +19,7 @@ Usually not. A computer can have two roles, and each role has its own key:
 - The connection starts on the machine. So a service that listens only on `127.0.0.1` of the machine also works.
 - Read the first line that the command prints. If the port is in use on your computer, mush selects a different one. `--local 15432` selects the port yourself.
 - `--host 192.168.1.20` opens a port of a different computer on the network of the machine.
-- **While the forward runs, other `mush` commands and `mush ui` with the same control folder stop with an error.**
+- Other `mush` commands work while the forward runs.
 
 ## Way 2: names and a rule
 
@@ -95,6 +82,6 @@ Status, 2026-12-25: the Samba server answered through `mush forward` from Window
 | What you see | Cause and repair |
 |---|---|
 | `this device is not in a mesh yet` | mush uses the wrong control folder. The default is `%LOCALAPPDATA%\mush\control` on Windows, and `~/.local/share/mush/control` on Linux and macOS. For a different folder, use `--dir`, or set the environment variable `MUSH_DIR`. |
-| `a different mush process uses the folder` | The portal or a forward is open. Close it. |
+| `a different mush process uses the folder` | The portal (`mush ui`) is open, or a different command did not end. Close it. |
 | `Name resolution ... failed` | This computer is not a machine, or the mesh has no name ending. Use `mush forward`, or see way 2. |
 | Windows does not know `/tcpport` | The Windows version is too old. |

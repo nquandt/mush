@@ -37,6 +37,7 @@ Each mushd serves the portal on `http://localhost:7120`. Sign in with a passkey.
 
 ## Documents
 
+- [docs/using-mush.md](docs/using-mush.md): **read this first.** What to install on each computer, the ways to connect, and how to protect the mesh.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): the design, the security rules and the build order.
 - [docs/portal-api.md](docs/portal-api.md): the API of the portal.
 - [docs/facts.md](docs/facts.md): the inventory: what each machine tells the mesh about itself.

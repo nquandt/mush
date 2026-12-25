@@ -254,7 +254,7 @@ The device keeps its old copy of the roster. A remote lock, a remote erase and a
 
 **A known limit.** A machine that did not hear about a removal still accepts the removed key. To make this time short, a machine syncs before it accepts a session after each start, and new removals go to all online machines at once. A machine that can reach nobody accepts sessions with its last roster, so that the owner can repair it on a LAN.
 
-**A second known limit.** The Apple Secure Enclave does not support Ed25519. So a controller key is a file that the system key store protects, not a key in hardware. A root or `manage` operation can also ask for Touch ID or Windows Hello.
+**A second known limit.** The Apple Secure Enclave does not support Ed25519. So a controller key is a file, not a key in hardware. Now only the rights of the folder protect this file. **Not made yet:** protection by the system key store, and a question for Touch ID or Windows Hello before a root or `manage` operation.
 
 ## 5. The network
 
