@@ -37,6 +37,8 @@ mush shares only two kinds of data:
 
 A set of signed statements needs no consensus. Any machine can store it and pass it on, and no machine can change it. Thus a lease in blob storage is not necessary, and a compare-and-swap is not necessary.
 
+**mush has a direct mode only.** No managed mode exists, and the design must not add one. No machine, server or account decides who is in the mesh. Each machine with mush-full can serve the portal, and each one gives the same result. A public service can help to find a machine or relay its data, but it has no authority.
+
 ### Options that I compared
 
 | Option | Cost | What the user must set up | Result |
@@ -54,7 +56,12 @@ Partly. Tailscale with SSH gives most of the connectivity. MeshCentral gives mos
 |---|---|---|
 | Tailscale | An account at Tailscale | Machine control, updates of your own tools, a mesh with no third party in control |
 | Headscale, NetBird (own server), Nebula | A server that is always on and has a public address | Machine control |
+| Tunnet | Nothing in its direct mode, or a control server in its managed mode | In direct mode: separate rights for each device, machine control, updates of your own tools |
 | MeshCentral | A server that is always on | A mesh that continues when the server stops |
+
+Tunnet is the nearest one, because it also uses iroh. The table row comes from its source code (version 0.11.0) on 2026-12-24, not from a test. Its direct mode keeps the members in an `iroh-docs` document. All members have the write key of that document, and a coordinator signs the records in it.
+
+mush does not use `iroh-docs` for the roster. A document keeps the newest value of each key, and its write key gives all or nothing. The roster needs rights for each device, and a removal that always wins. `iroh-docs` can be useful later as a shared store for your own programs. Then each document has its own write key, and that key gives no rights in the mesh.
 
 Use Tailscale if you want a virtual network now. mush is useful when you want no server, no account, and a base for your own programs.
 
@@ -185,6 +192,7 @@ Rules that make the merge safe:
 5. A statement from the root key wins against all other statements.
 6. A machine keeps and passes on a statement of an unknown kind. If that statement has the flag `critical`, the machine refuses new sessions until it gets an update.
 7. Two control devices can remove each other, for example the owner's phone and a stolen laptop. No date shows which one is correct, because a thief can sign with any date. So both lose their rights until the root key decides. The machines stay in the mesh.
+8. A control device that the owner restores from an old backup can use a statement number again. Then its chain has two ends, and both have an effect. A removal of that device can name only one end. So the device that removes it first signs the removals, confirmations and invites of the other end again. It does not do this for rights, settings and approved versions: `mush rm` shows them, and the owner decides. If the owner does not trust the newest statement, it signs nothing again.
 
 ### 4.5 How a machine checks a connection
 
@@ -670,6 +678,15 @@ With this option, `https://nas.home.internal` opens a service on `nas` from any 
 
 **Decision: level 1.** The owner does not need UDP or real IP addresses now. Build level 2 only if a real program needs them. Names, policy and certificates are the same for both levels, so level 1 is not lost work.
 
+**Level 2, if we build it.** A test program works on Linux ([spike 6](spikes/06-overlay.md)). It is slower than a stream on a fast network. The first real reason is a Windows file share: Windows itself uses port 445 on all addresses, so level 1 needs a different port. These are the rules for the design:
+
+- It is optional and off by default. The owner sets it on with one signed setting, and only machines of the mesh can use it.
+- Each machine has a private IPv6 address that comes from its key. The names of level 1 then give this address, and a reverse lookup gives the name.
+- The rules for services stay the same, and the default is no access. An address does not give access.
+- The receiver refuses a packet if its sender address is not the address of the machine that sent it.
+- iroh never uses an overlay address as a path.
+- The adapter belongs to the helper, because `mushd` has no rights. On Windows it uses the Wintun driver.
+
 **Access.** A name does not give access. Today a machine key controls no other machine, and that rule must stay. So the owner signs a policy for each service, for example "machines with the tag `desk` can reach port 443 on `nas`". The default is no access. The policy identifies the machine, not the person: each local user and program on an allowed machine can use the connection.
 
 **HTTPS.** iroh already encrypts all traffic between machines. HTTPS is necessary because browsers and many programs require it. `mushd` can end the HTTPS connection and send the request to a local port.
@@ -954,7 +971,8 @@ Spikes for step 0:
 3. Windows: a session for a user with no password, from a SYSTEM service.
 4. macOS: what a root daemon can read with and without Full Disk Access.
 5. A browser that dials `mushd` with iroh 1.7.0 as WebAssembly. **Done** in Edge ([result](spikes/05-browser.md)). Open: a phone, Safari and Firefox.
-6. Before step 5: the resolver setting, local addresses and CA name constraints on each system. **Partly done:** Windows and Linux work (see step 5). Open: macOS and the browsers.
+6. A virtual network in iroh datagrams. **Partly done** on Linux ([result](spikes/06-overlay.md)). Open: Windows, a Mac, a real network and Samba.
+7. Before step 5: the resolver setting, local addresses and CA name constraints on each system. **Partly done:** Windows and Linux work (see step 5). Open: macOS and the browsers.
 
 ## 14. Decisions for the owner
 
@@ -968,6 +986,7 @@ Spikes for step 0:
 | 6 | Is the repository public? | **Decided:** public, and nobody else can make money from it. A company needs permission, also for its own machines. The license is PolyForm Noncommercial 1.0.0. |
 | 7 | Does mush give private names and HTTPS? | **Decided:** yes, off by default, with TCP only. It supports `.internal` with a mesh CA, and an owned domain with a public CA. |
 | 8 | Does mush lock, erase or find a lost device? | **Decided:** no. `mush rm` blocks it from the mesh. |
+| 9 | Does mush get a managed mode? | **Decided:** no. Direct mode only, and each full machine can serve the portal. |
 
 ## 15. Sources and confidence
 

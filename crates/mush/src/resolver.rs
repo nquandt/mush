@@ -149,16 +149,19 @@ mod imp {
 pub async fn keep(roster: impl Fn() -> Option<Roster> + Send + 'static) {
     let mut now = Wanted::default();
     let mut told = String::new();
+    // An earlier helper can have set the names, and the owner can have set them off after that.
+    let mut first = true;
     loop {
         if let Some(r) = roster() {
             let w = wanted(&r);
-            if w != now || w.suffix.is_some() {
+            if first || w != now || w.suffix.is_some() {
                 match apply(&now, &w) {
                     Ok(()) => {
                         if w != now {
                             tracing::info!("names: {}", w.suffix.as_deref().unwrap_or("off"));
                         }
                         now = w;
+                        first = false;
                         told.clear();
                     }
                     Err(e) => {

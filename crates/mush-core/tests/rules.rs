@@ -470,3 +470,107 @@ fn the_24_words_give_the_same_keys() {
     let key = root.secret().public();
     assert_eq!(key.to_string().parse(), Ok(key));
 }
+
+fn enter_state(store: &mut Store, invite: &Secret) -> Option<MachineState> {
+    let late = enter(store, invite, "late");
+    state(store, &late)
+}
+
+/// The owner restores the laptop from an old backup. It signs a statement with no contact to the
+/// mesh, so its chain has two ends. All copies must agree, and a removal must stay a removal.
+#[test]
+fn a_restored_backup_brings_no_removed_machine_back() {
+    let Mesh {
+        mut store, laptop, ..
+    } = mesh();
+    let i = invite(&mut store, &laptop, 2);
+    let [stays, goes] = ["stays", "goes"].map(|n| enter(&mut store, &i, n));
+    let mut restored = store.clone();
+    let sign = |s: &mut Store, kind| s.sign(&laptop, kind).unwrap();
+    let set = |value: &str| Kind::Setting {
+        name: "a".into(),
+        value: value.into(),
+    };
+    sign(&mut store, Kind::MachineRemove { key: goes });
+    sign(&mut store, set("new"));
+    sign(&mut restored, set("old"));
+    assert_eq!(state(&restored, &goes), Some(MachineState::New));
+
+    let mut other = restored.clone();
+    other.insert(store.statements().cloned().collect::<Vec<_>>());
+    store.insert(restored.statements().cloned().collect::<Vec<_>>());
+    assert_eq!(store.roster(), other.roster());
+    assert_eq!(state(&other, &goes), Some(MachineState::Removed));
+    assert_eq!(state(&other, &stays), Some(MachineState::New));
+    assert_eq!(other.roster().settings["a"], "new");
+    // The next statement continues the longer end.
+    sign(&mut other, set("last"));
+    assert_eq!(other.roster().settings["a"], "last");
+}
+
+/// The removal of a device names one end of its chain. The removals on the other end must stay,
+/// and rights from the other end must not come back.
+#[test]
+fn a_device_with_two_ends_leaves_no_removed_machine_behind() {
+    let Mesh {
+        mut store,
+        laptop,
+        phone,
+        ..
+    } = mesh();
+    let i = invite(&mut store, &laptop, 2);
+    let goes = enter(&mut store, &i, "goes");
+    let mut restored = store.clone();
+    store
+        .sign(&laptop, Kind::MachineRemove { key: goes })
+        .unwrap();
+    let second = invite(&mut store, &laptop, 5);
+    let stays = enter(&mut store, &second, "stays");
+    let evil = Secret::generate();
+    add(&mut store, &laptop, &evil, Caps::ALL);
+    for v in ["1", "2", "3", "4"] {
+        restored
+            .sign(
+                &laptop,
+                Kind::Setting {
+                    name: "a".into(),
+                    value: v.into(),
+                },
+            )
+            .unwrap();
+    }
+    store.insert(restored.statements().cloned().collect::<Vec<_>>());
+    assert_eq!(state(&store, &goes), Some(MachineState::Removed));
+    let end = last(&store, &laptop);
+    let mut without = store.clone();
+    remove(&mut without, &phone, &laptop, end);
+    assert_eq!(state(&without, &goes), Some(MachineState::New), "the fault");
+
+    let (again, lost) = store.rescue(&laptop.public(), end);
+    let lost: Vec<_> = lost.iter().map(|s| s.kind.clone()).collect();
+    assert!(matches!(lost[..], [Kind::ControllerAdd { key, .. }] if key == evil.public()));
+    for kind in again {
+        store.sign(&phone, kind).unwrap();
+    }
+    remove(&mut store, &phone, &laptop, end);
+    assert_eq!(state(&store, &goes), Some(MachineState::Removed));
+    assert_eq!(state(&store, &stays), Some(MachineState::New));
+    assert_eq!(store.roster().caps(&evil.public()), Caps::NONE);
+    assert_eq!(enter_state(&mut store, &second), None);
+
+    // A stolen device that can only look forks its chain. Nobody signs its statements again.
+    let viewer = Secret::generate();
+    add(&mut store, &phone, &viewer, Caps::VIEW);
+    let mut fork = store.clone();
+    let kill = |s: &mut Store, kind| s.sign(&viewer, kind).unwrap();
+    kill(&mut store, Kind::MachineRemove { key: stays });
+    kill(&mut fork, Kind::MachineRemove { key: goes });
+    kill(&mut fork, Kind::MachineRemove { key: goes });
+    store.insert(fork.statements().cloned().collect::<Vec<_>>());
+    let end = last(&store, &viewer);
+    assert_eq!(store.outside(&viewer.public(), end).len(), 1);
+    assert_eq!(store.rescue(&viewer.public(), end), (vec![], vec![]));
+
+    // A chain with one end needs nothing.
+    assert_eq!(store.rescue(&phone.public(), last(&store, &phone)).0, []);
+}

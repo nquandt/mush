@@ -1,0 +1,21 @@
+[package]
+name = "overlay"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+anyhow = "1"
+blake3 = "1"
+bytes = "1"
+iroh = "1.7.0"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "io-util", "net"] }
+tun-rs = { version = "2.8", features = ["async_tokio"] }
+
+[profile.release]
+debug = 0
+strip = true
+opt-level = 3
+lto = "thin"

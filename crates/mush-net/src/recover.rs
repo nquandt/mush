@@ -159,6 +159,9 @@ pub fn take_control(
     let number = store.roster().meeting.map_or(0, |m| m.0);
     for k in remove {
         let last_good = store.last_of(k).map(|s| s.id);
+        for kind in store.rescue(k, last_good).0 {
+            store.sign(&key, kind)?;
+        }
         store.sign(&key, Kind::ControllerRemove { key: *k, last_good })?;
     }
     // A removed device can know all keys of the block in use, so start the next block.

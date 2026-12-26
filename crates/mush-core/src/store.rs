@@ -137,6 +137,67 @@ impl Store {
             .max_by_key(|s| (s.seq, s.id))
     }
 
+    /// The statements of `signer` that are not in the chain that ends with `last`.
+    ///
+    /// A control device that the owner restored from an old backup can sign a second statement
+    /// with a number that it used before. Then its chain has two ends. Both have an effect, but
+    /// a removal of the device can name only one.
+    pub fn outside(&self, signer: &Key, last: Option<Id>) -> Vec<&Statement> {
+        let mut chain = HashSet::new();
+        let mut at = last.and_then(|id| self.all.get(&id));
+        while let Some(s) = at {
+            chain.insert(s.id);
+            at = self.all.get(&s.prev).filter(|_| s.seq > 0);
+        }
+        let mut out: Vec<_> = self
+            .all
+            .values()
+            .filter(|s| s.signer == *signer && !chain.contains(&s.id))
+            .collect();
+        out.sort_by_key(|s| (s.seq, s.id));
+        out
+    }
+
+    /// What a different device must sign before it removes `signer` with the last good statement
+    /// `last`. Without it, a removed machine could come back. The second list has the statements
+    /// that lose their effect. They give rights or set values, so a person must decide on them.
+    ///
+    /// The signer of the new statements can have more rights than `signer`. So both lists are
+    /// empty if `signer` has no right to manage: its statements had no effect before.
+    pub fn rescue(&self, signer: &Key, last: Option<Id>) -> (Vec<Kind>, Vec<&Statement>) {
+        let (mut again, mut lost) = (Vec::new(), Vec::new());
+        if !self.roster.caps(signer).has(crate::Caps::MANAGE) {
+            return (again, lost);
+        }
+        for s in self.outside(signer, last) {
+            match &s.kind {
+                // Only if it has an effect now. A thief can also name the root key here.
+                Kind::ControllerRemove { key, .. } => {
+                    let gone = self.roster.controllers.get(key).is_some_and(|c| c.removed);
+                    if gone && *key != self.roster.root {
+                        again.push(s.kind.clone());
+                    }
+                }
+                Kind::MachineRemove { .. }
+                | Kind::MachineConfirm { .. }
+                | Kind::PasskeyRemove { .. }
+                | Kind::InviteClose { .. } => again.push(s.kind.clone()),
+                // The machines of the invite stay, but nobody else can use it.
+                Kind::InviteOpen { key, .. } => {
+                    again.push(s.kind.clone());
+                    if let Some(i) = self.roster.invites.get(key).filter(|i| !i.closed) {
+                        again.push(Kind::InviteClose {
+                            key: *key,
+                            joined: i.joined.iter().copied().collect(),
+                        });
+                    }
+                }
+                _ => lost.push(s),
+            }
+        }
+        (again, lost)
+    }
+
     /// Signs a statement and adds it.
     pub fn sign(&mut self, secret: &Secret, kind: Kind) -> Result<Statement, Refused> {
         let (seq, prev) = self

@@ -448,7 +448,40 @@ pub async fn rm(node: &Node, text: &str, no_questions: bool) -> Result<()> {
     if let Some(key) = device {
         caps = r.caps(&key);
         let last_good = last_good(node, &key, no_questions).await?;
+        let store = node.store();
+        // Only if the owner trusts the newest statement. If not, a thief can have made both ends.
+        let trusted = last_good == store.last_of(&key).map(|s| s.id);
+        let (again, lost) = match trusted {
+            true => store.rescue(&key, last_good),
+            false if caps.has(Caps::MANAGE) => (
+                vec![],
+                store.outside(&key, store.last_of(&key).map(|s| s.id)),
+            ),
+            false => (vec![], vec![]),
+        };
+        // The right of this device can come from a statement that the removal cancels.
+        let mut test = store.clone();
+        for kind in again.iter().cloned() {
+            test.sign(node.secret(), kind)?;
+        }
+        test.sign(node.secret(), Kind::ControllerRemove { key, last_good })?;
+        if !test.roster().caps(&node.key()).has(Caps::MANAGE) {
+            bail!(
+                "this removal also takes the rights of the device that you use now. Nothing changed. Use a different control device, or `mush recover` with the 24 words"
+            );
+        }
+        for kind in again {
+            node.sign(kind)?;
+        }
         node.sign(Kind::ControllerRemove { key, last_good })?;
+        if !lost.is_empty() {
+            println!(
+                "CAUTION: The device made different changes at the same time, for example after a restore of a backup. These changes have no effect now. Make them again if you need them:"
+            );
+            for s in lost {
+                println!("  - {}", describe(&s.kind, &r));
+            }
+        }
     }
     // A thief can have an open invite on the disk.
     let used = |i: &mush_core::Invite| {
