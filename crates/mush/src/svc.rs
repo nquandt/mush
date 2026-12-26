@@ -13,6 +13,10 @@
 //! - `{"op":"watch"}`: the roster now, then again after each change. The connection stays open.
 //! - `{"op":"offer","service":"drover.agent","port":9000}`: streams to the service go to the
 //!   local TCP port. The offer ends when the connection closes.
+//! - The same without `port` is a private offer. For each stream, `mushd` writes a line with
+//!   `call`, and the key and the name of the calling machine. The program then makes a new
+//!   connection and sends `{"op":"accept","call":"..."}`. After the answer, that connection
+//!   carries the bytes. No other program can connect to the service.
 //! - `{"op":"open","machine":"lin1","service":"drover.agent"}`, or with `"port":22` in place of
 //!   `service`: after the answer, the connection carries the bytes of the stream. When the other
 //!   side closes the stream, `mushd` closes the connection.
@@ -22,10 +26,14 @@
 use crate::{Place, sessions::ipc};
 use anyhow::{Context, Result, bail};
 use mush_core::{Key, MachineState, policy};
-use mush_net::Node;
+use mush_net::{Node, fwd::Call};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::path::Path;
+use std::{
+    collections::HashMap,
+    path::Path,
+    sync::{Arc, Mutex},
+};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 use tracing::{debug, warn};
 
@@ -65,7 +73,12 @@ struct Request {
     port: Option<u16>,
     #[serde(default)]
     machine: Option<String>,
+    #[serde(default)]
+    call: Option<String>,
 }
+
+/// The streams that wait for an `accept`, by a random ID that only the offering program gets.
+type Calls = Arc<Mutex<HashMap<String, (String, Call)>>>;
 
 #[derive(Serialize)]
 struct MachineInfo {
@@ -83,12 +96,13 @@ pub async fn serve(node: Node, dir: std::path::PathBuf) {
     // The helper makes the folder of the socket. After a start or an update, mushd can be
     // first: then it tries again.
     let mut tries = 0u32;
+    let calls = Calls::default();
     loop {
-        let n = node.clone();
+        let (n, calls) = (node.clone(), calls.clone());
         let r = ipc::listen(&path, &dir, move |r, w| {
-            let node = n.clone();
+            let (node, calls) = (n.clone(), calls.clone());
             tokio::spawn(async move {
-                if let Err(e) = client(node, r, w).await {
+                if let Err(e) = client(node, calls, r, w).await {
                     debug!("service socket: {e:#}");
                 }
             });
@@ -121,7 +135,7 @@ fn fail(e: impl std::fmt::Display) -> Value {
     json!({"ok": false, "error": e.to_string()})
 }
 
-async fn client(node: Node, r: Reader, mut w: Writer) -> Result<()> {
+async fn client(node: Node, calls: Calls, r: Reader, mut w: Writer) -> Result<()> {
     let mut r = BufReader::new(r);
     let mut line = String::new();
     loop {
@@ -143,7 +157,11 @@ async fn client(node: Node, r: Reader, mut w: Writer) -> Result<()> {
                 send(&mut w, &roster(&node)).await?;
                 changed.await;
             },
+            "offer" if req.port.is_none() => {
+                return offer_private(&node, &calls, req, r, w).await;
+            }
             "offer" => return offer(&node, req, r, w).await,
+            "accept" => return accept(&node, &calls, req, r, w).await,
             "open" => return open(&node, req, r, w).await,
             op => send(&mut w, &fail(format!("unknown op {op:?}"))).await?,
         }
@@ -205,6 +223,96 @@ async fn offer(node: &Node, req: Request, mut r: BufReader<Reader>, mut w: Write
     node.withdraw_service(&name);
     debug!("{name} is not offered now");
     result
+}
+
+/// Tells the program about each stream to its service, until the program closes the connection.
+async fn offer_private(
+    node: &Node,
+    calls: &Calls,
+    req: Request,
+    mut r: BufReader<Reader>,
+    mut w: Writer,
+) -> Result<()> {
+    let Some(name) = req.service else {
+        return send(&mut w, &fail("an offer needs service")).await;
+    };
+    if !policy::good_service(&name) {
+        let e = format!("{name:?} is not a name such as drover.agent");
+        return send(&mut w, &fail(e)).await;
+    }
+    let Some(mut new) = node.offer_private(&name) else {
+        return send(&mut w, &fail(format!("a different program offers {name}"))).await;
+    };
+    debug!("a program offers {name} and takes each stream itself");
+    let tell = async {
+        send(&mut w, &json!({"ok": true})).await?;
+        while let Some(c) = new.recv().await {
+            let id: String = mush_core::keys::random::<16>()
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect();
+            let line = json!({
+                "ok": true,
+                "call": id,
+                "service": name,
+                "machine": c.from.to_string(),
+                "name": machine_name(node, &c.from),
+            });
+            {
+                let mut all = calls.lock().unwrap_or_else(|e| e.into_inner());
+                // `mushd` does not wait for these streams any more.
+                all.retain(|_, (_, c)| !c.take.is_closed());
+                all.insert(id, (name.clone(), c));
+            }
+            send(&mut w, &line).await?;
+        }
+        anyhow::Ok(())
+    };
+    let mut rest = Vec::new();
+    let result = tokio::select! {
+        r = tell => r,
+        r = tokio::io::AsyncReadExt::read_to_end(&mut r, &mut rest) => {
+            r.map(|_| ()).map_err(Into::into)
+        }
+    };
+    node.withdraw_service(&name);
+    calls
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .retain(|_, (n, _)| *n != name);
+    debug!("{name} is not offered now");
+    result
+}
+
+fn machine_name(node: &Node, key: &Key) -> Option<String> {
+    node.roster().machines.get(key).map(|m| m.name.clone())
+}
+
+/// The program takes one stream of its private offer. The stream then uses this connection.
+async fn accept(
+    node: &Node,
+    calls: &Calls,
+    req: Request,
+    r: BufReader<Reader>,
+    mut w: Writer,
+) -> Result<()> {
+    let found = req.call.and_then(|id| {
+        let mut all = calls.lock().unwrap_or_else(|e| e.into_inner());
+        all.remove(&id)
+    });
+    let Some((service, call)) = found.filter(|(_, c)| !c.take.is_closed()) else {
+        return send(&mut w, &fail("no stream waits with this call")).await;
+    };
+    let caller = json!({
+        "ok": true,
+        "service": service,
+        "machine": call.from.to_string(),
+        "name": machine_name(node, &call.from),
+    });
+    send(&mut w, &caller).await?;
+    // The reader can have bytes after the request line already.
+    let _ = call.take.send((Box::new(r), w));
+    Ok(())
 }
 
 /// The machine with this name or this full key.
@@ -344,4 +452,102 @@ pub async fn cmd_roster(p: &Place) -> Result<()> {
     BufReader::new(r).read_line(&mut line).await?;
     print!("{line}");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mush_net::{Dir, Meeting, Net, fwd::Offer, recover};
+    use tokio::io::{AsyncReadExt, DuplexStream, ReadHalf, WriteHalf, duplex, split};
+
+    type End = (BufReader<ReadHalf<DuplexStream>>, WriteHalf<DuplexStream>);
+
+    fn program(node: &Node, calls: &Calls) -> End {
+        let (mine, theirs) = duplex(4096);
+        let (r, w) = split(theirs);
+        tokio::spawn(client(
+            node.clone(),
+            calls.clone(),
+            Box::new(r),
+            Box::new(w),
+        ));
+        let (r, w) = split(mine);
+        (BufReader::new(r), w)
+    }
+
+    async fn say(p: &mut End, v: Value) {
+        p.1.write_all(format!("{v}\n").as_bytes()).await.unwrap();
+    }
+
+    async fn hear(p: &mut End) -> Value {
+        let mut line = String::new();
+        p.0.read_line(&mut line).await.unwrap();
+        serde_json::from_str(&line).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_private_offer_gives_the_caller_and_the_bytes() {
+        let path = std::env::temp_dir().join(format!("mush-svc-test-{}", std::process::id()));
+        let dir = Dir::open(&path).unwrap();
+        recover::init(&mush_core::Root::generate(), &dir, "home", "me").unwrap();
+        let net = Net::Test(Default::default());
+        let node = Node::open(dir, net, Meeting::memory()).await.unwrap();
+        let calls = Calls::default();
+
+        let mut offer = program(&node, &calls);
+        say(&mut offer, json!({"op": "offer", "service": "files.test"})).await;
+        assert_eq!(hear(&mut offer).await, json!({"ok": true}));
+        let mut second = program(&node, &calls);
+        say(&mut second, json!({"op": "offer", "service": "files.test"})).await;
+        assert_eq!(hear(&mut second).await["ok"], false);
+
+        // A stream from a different machine arrives.
+        let from = mush_core::Secret::generate().public();
+        let (take, taken) = tokio::sync::oneshot::channel();
+        let Some(Offer::Private(tx)) = node.service("files.test") else {
+            panic!("no private offer");
+        };
+        assert!(tx.send(Call { from, take }).await.is_ok());
+        let call = hear(&mut offer).await;
+        assert_eq!(call["machine"], from.to_string());
+
+        let mut wrong = program(&node, &calls);
+        say(&mut wrong, json!({"op": "accept", "call": "00"})).await;
+        assert_eq!(hear(&mut wrong).await["ok"], false);
+
+        let mut stream = program(&node, &calls);
+        // The first bytes can arrive together with the request.
+        let first = format!("{}\nhello", json!({"op": "accept", "call": call["call"]}));
+        stream.1.write_all(first.as_bytes()).await.unwrap();
+        let answer = hear(&mut stream).await;
+        assert_eq!(
+            (&answer["ok"], &answer["machine"]),
+            (&json!(true), &call["machine"])
+        );
+        let (mut r, mut w) = taken.await.unwrap();
+        let mut got = [0; 5];
+        r.read_exact(&mut got).await.unwrap();
+        assert_eq!(&got, b"hello");
+        w.write_all(b"back").await.unwrap();
+        let mut got = [0; 4];
+        stream.0.read_exact(&mut got).await.unwrap();
+        assert_eq!(&got, b"back");
+
+        // One call is for one connection.
+        let mut again = program(&node, &calls);
+        say(&mut again, json!({"op": "accept", "call": call["call"]})).await;
+        assert_eq!(hear(&mut again).await["ok"], false);
+
+        // The offer ends with its connection.
+        drop(offer);
+        for _ in 0..100 {
+            if node.services().is_empty() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert!(node.services().is_empty());
+        node.close().await;
+        let _ = std::fs::remove_dir_all(&path);
+    }
 }

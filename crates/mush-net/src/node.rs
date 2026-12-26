@@ -33,7 +33,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::{
-    sync::{Notify, OnceCell, Semaphore},
+    sync::{Notify, OnceCell, Semaphore, mpsc},
     task::JoinSet,
     time::{interval, sleep, timeout},
 };
@@ -41,7 +41,7 @@ use tracing::{debug, info, warn};
 
 const DIAL: Duration = Duration::from_secs(10);
 /// The code that a device gets when it is not a member.
-const NOT_A_MEMBER: u32 = 1;
+pub(crate) const NOT_A_MEMBER: u32 = 1;
 const DONE: u32 = 0;
 /// A device that is not a member yet can send this number of bytes to show that it is one.
 /// The roster of 1,000 machines is about 700 KB.
@@ -199,7 +199,7 @@ struct Inner {
     /// The relays in use, from the settings. `None` before the first change.
     relays: Mutex<Option<crate::relays::Plan>>,
     /// The services that programs on this machine offer, and their local TCP ports.
-    services: Mutex<HashMap<String, u16>>,
+    services: Mutex<HashMap<String, crate::fwd::Offer>>,
 }
 
 #[derive(Clone)]
@@ -398,11 +398,23 @@ impl Node {
     /// A program on this machine offers `name` on a local TCP port. Only one program can offer
     /// a name. False if a different program has it.
     pub fn offer_service(&self, name: &str, port: u16) -> bool {
+        self.offer(name, crate::fwd::Offer::Port(port))
+    }
+
+    /// As [`Self::offer_service`], but the program takes each stream itself, with the key of the
+    /// caller. No other program on this machine can connect to the service.
+    pub fn offer_private(&self, name: &str) -> Option<mpsc::Receiver<crate::fwd::Call>> {
+        let (tx, rx) = mpsc::channel(64);
+        self.offer(name, crate::fwd::Offer::Private(tx))
+            .then_some(rx)
+    }
+
+    fn offer(&self, name: &str, offer: crate::fwd::Offer) -> bool {
         let mut s = self.0.services.lock().unwrap_or_else(|e| e.into_inner());
         if s.contains_key(name) {
             return false;
         }
-        s.insert(name.to_string(), port);
+        s.insert(name.to_string(), offer);
         true
     }
 
@@ -414,14 +426,14 @@ impl Node {
             .remove(name);
     }
 
-    /// The local port of an offered service.
-    pub fn service_port(&self, name: &str) -> Option<u16> {
+    /// How to reach an offered service.
+    pub fn service(&self, name: &str) -> Option<crate::fwd::Offer> {
         self.0
             .services
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get(name)
-            .copied()
+            .cloned()
     }
 
     /// The offered services, by name.
@@ -441,6 +453,20 @@ impl Node {
     /// Waits for a change of the roster.
     pub async fn changed(&self) {
         self.0.changed.notified().await;
+    }
+
+    /// Waits until `test` is true for the roster. It sees each change.
+    pub async fn until(&self, test: impl Fn(&Roster) -> bool) {
+        loop {
+            let change = self.0.changed.notified();
+            tokio::pin!(change);
+            // Register first. If not, a change between the test and the wait is lost.
+            change.as_mut().enable();
+            if test(self.state().store.roster()) {
+                return;
+            }
+            change.await;
+        }
     }
 
     // ---- statements ----
@@ -497,9 +523,18 @@ impl Node {
             store,
             conns,
             sessions,
+            forward,
             ..
         } = &mut *st;
         let roster = store.roster();
+        // The connections that this device made. `fwd::serve` closes the other ones.
+        forward.retain(|key, conn| {
+            let keep = roster.is_machine(key);
+            if !keep {
+                conn.close(NOT_A_MEMBER.into(), b"not a machine");
+            }
+            keep
+        });
         sessions.retain(|_, (key, conn)| {
             let keep = may_work(roster, key);
             if !keep {

@@ -647,10 +647,10 @@ The plan was a static page with iroh in WebAssembly ([spike 5](spikes/05-browser
 `mushd` has a local socket (a named pipe on Windows). A program such as a future Drover can use it to:
 
 - read the roster and watch for changes;
-- offer a service by name, for example `drover.agent`;
+- offer a service by name, for example `drover.agent`, and learn which machine opens each stream;
 - open a stream to a service on another machine.
 
-All streams between machines are refused by default. The owner signs a policy, for example "machines with the tag `worker` can reach `drover.agent` on machines with the tag `worker`". mush does not know what the stream contains.
+All streams between machines are refused by default. The owner signs a policy, for example "machines with the tag `worker` can reach `drover.agent` on machines with the tag `worker`". mush does not know what the stream contains. The target checks the policy again after each change of the roster, and stops the streams that it does not permit now.
 
 [services.md](services.md) gives the socket paths, the protocol and the policy items `svc:<name>`.
 

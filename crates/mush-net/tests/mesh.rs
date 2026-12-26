@@ -439,6 +439,117 @@ async fn a_service_by_the_policy() {
     assert!(e.to_string().contains("no program"), "{e:#}");
 }
 
+/// A network drive keeps many streams open. A removal must stop them at once.
+#[tokio::test(flavor = "multi_thread")]
+async fn open_streams_stop_when_the_policy_or_the_machine_goes() {
+    use mush_net::fwd;
+    let w = World::new("streams");
+    let laptop = w.open("laptop").await;
+    let _tl = laptop.start_accept();
+    let token = invite(&laptop, 2, vec![laptop.key()]);
+    w.join(&token, "a").await.unwrap();
+    w.join(&token, "b").await.unwrap();
+    let (a, _ta) = w.start("a").await;
+    let (b, _tb) = w.start("b").await;
+    // The program on b gets the key of the caller, and sends all bytes back.
+    let mut calls = b.offer_private("files.test").unwrap();
+    assert!(b.offer_private("files.test").is_none(), "one program");
+    let caller = a.key();
+    tokio::spawn(async move {
+        while let Some(c) = calls.recv().await {
+            assert_eq!(c.from, caller);
+            let (mine, theirs) = tokio::io::duplex(1024);
+            let (r, w) = tokio::io::split(theirs);
+            let _ = c.take.send((Box::new(r), Box::new(w)));
+            tokio::spawn(async move {
+                let (mut r, mut w) = tokio::io::split(mine);
+                let _ = tokio::io::copy(&mut r, &mut w).await;
+            });
+        }
+    });
+    let rule = |value: &str| {
+        laptop
+            .sign(Kind::Setting {
+                name: "allow.files".into(),
+                value: value.into(),
+            })
+            .unwrap();
+    };
+    rule("* * svc:files.test");
+    laptop.reach(2).await;
+    until("both know the rule", 20, || {
+        [&a, &b]
+            .iter()
+            .all(|n| n.roster().settings.contains_key("allow.files"))
+    })
+    .await;
+
+    // More than the 100 streams that QUIC permits by default.
+    let mut open = vec![];
+    let to = b.key();
+    for i in 0..150 {
+        let s = tokio::time::timeout(
+            Duration::from_secs(10),
+            fwd::open_service(&a, &to, "files.test"),
+        );
+        let (mut tx, mut rx) = s
+            .await
+            .unwrap_or_else(|_| panic!("stream {i} waits"))
+            .unwrap();
+        tx.write_all(b"ping").await.unwrap();
+        let mut back = [0; 4];
+        rx.read_exact(&mut back).await.unwrap();
+        assert_eq!(&back, b"ping");
+        open.push((tx, rx));
+    }
+    // A different change of the roster stops nothing.
+    laptop
+        .sign(Kind::Setting {
+            name: "other".into(),
+            value: "1".into(),
+        })
+        .unwrap();
+    laptop.reach(2).await;
+    until("b has the change", 20, || {
+        b.roster().settings.contains_key("other")
+    })
+    .await;
+    let (tx, rx) = &mut open[0];
+    tx.write_all(b"pong").await.unwrap();
+    let mut back = [0; 4];
+    rx.read_exact(&mut back).await.unwrap();
+
+    let ends = |mut rx: iroh::endpoint::RecvStream| async move {
+        let r = tokio::time::timeout(Duration::from_secs(20), rx.read_to_end(9)).await;
+        r.expect("the stream stays open")
+            .expect_err("a correct end, not a reset")
+    };
+    // The owner removes the rule: the streams stop, but the machine stays.
+    rule("");
+    laptop.reach(2).await;
+    for (_tx, rx) in open {
+        ends(rx).await;
+    }
+    rule("* * svc:files.test");
+    laptop.reach(2).await;
+    let end = Instant::now() + Duration::from_secs(20);
+    let (_tx, rx) = loop {
+        match fwd::open_service(&a, &b.key(), "files.test").await {
+            Ok(s) => break s,
+            Err(e) => assert!(Instant::now() < end, "{e:#}"),
+        }
+        sleep(Duration::from_millis(100)).await;
+    };
+    // The owner removes the machine that has the stream open.
+    laptop.sign(Kind::MachineRemove { key: a.key() }).unwrap();
+    laptop.reach(2).await;
+    ends(rx).await;
+    assert!(
+        fwd::open_service(&a, &b.key(), "files.test").await.is_err(),
+        "a removed machine opens no stream"
+    );
+}
+
 #[derive(Default)]
 struct MemoryBucket(std::sync::Mutex<std::collections::BTreeMap<String, Vec<u8>>>);
 
